@@ -3,8 +3,14 @@ FROM python:3.11-slim
 # WeasyPrint system deps (guide-driven: Render deploy via Dockerfile,
 # so these are just apt-get installed once rather than hoping a
 # buildpack happens to include them).
+#
+# libgdk-pixbuf-2.0-0 (hyphen before "2.0"), not libgdk-pixbuf2.0-0 --
+# python:3.11-slim's underlying Debian base moved to trixie (Debian 13),
+# which dropped the old transitional package name entirely. The old
+# name still works on older Debian bases (bookworm/bullseye), but not
+# here -- pin to the current name.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf2.0-0 \
+    libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 \
     libffi-dev shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
 

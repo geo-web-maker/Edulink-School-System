@@ -1,0 +1,24 @@
+"""
+Engine + session. One place, imported everywhere else.
+Swapping SQLite -> Postgres is just DATABASE_URL -- nothing else
+in the codebase should construct a connection.
+"""
+from sqlmodel import SQLModel, Session, create_engine
+from .config import DATABASE_URL
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, echo=False, connect_args=connect_args)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+
+
+def create_db_and_tables():
+    """
+    Dev convenience only. In any environment with Alembic configured
+    (see backend/alembic/), migrations own schema changes -- this is
+    just here so a fresh SQLite dev DB works with zero setup.
+    """
+    SQLModel.metadata.create_all(engine)

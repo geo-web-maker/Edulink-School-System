@@ -16,7 +16,6 @@ import { useBranding } from "../lib/branding"
 // separate "forgot password" sub-flow that never touches the admin.
 export default function LoginPage() {
   const [mode, setMode] = useState("staff") // staff | parent
-  const [schoolId, setSchoolId] = useState("1")
   const [phone, setPhone] = useState("")
   const [password, setPassword] = useState("")
   const [otp, setOtp] = useState("")
@@ -59,7 +58,7 @@ export default function LoginPage() {
     e.preventDefault()
     setError(""); setBusy(true)
     try {
-      const data = await requestStaffLogin(phone, password, schoolId)
+      const data = await requestStaffLogin(phone, password, branding.schoolId)
       setPendingToken(data.pending_token)
     } catch (err) {
       setError(err.message || "Login failed")
@@ -109,7 +108,7 @@ export default function LoginPage() {
     e.preventDefault()
     setError(""); setBusy(true)
     try {
-      await requestStaffPasswordReset(phone, schoolId)
+      await requestStaffPasswordReset(phone, branding.schoolId)
       setResetOtpSent(true)
     } catch (err) {
       setError(err.message || "Could not send reset code")
@@ -125,7 +124,7 @@ export default function LoginPage() {
     if (newPassword !== confirmPassword) { setError("Passwords don't match"); return }
     setBusy(true)
     try {
-      await confirmStaffPasswordReset(phone, schoolId, otp, newPassword)
+      await confirmStaffPasswordReset(phone, branding.schoolId, otp, newPassword)
       resetAllState()
       setInfo("Password reset. Please log in with your new password.")
     } catch (err) {
@@ -140,7 +139,7 @@ export default function LoginPage() {
     e.preventDefault()
     setError(""); setBusy(true)
     try {
-      await requestParentOtp(phone, schoolId)
+      await requestParentOtp(phone, branding.schoolId)
       setOtpSent(true)
     } catch (err) {
       setError(err.message || "Could not send code")
@@ -153,13 +152,32 @@ export default function LoginPage() {
     e.preventDefault()
     setError(""); setBusy(true)
     try {
-      await verifyParentOtp(phone, schoolId, otp)
+      await verifyParentOtp(phone, branding.schoolId, otp)
       navigate(roleHome.parent)
     } catch (err) {
       setError(err.message || "Invalid code")
     } finally {
       setBusy(false)
     }
+  }
+
+  // branding.schoolId is resolved from VITE_SCHOOL_SLUG (see lib/branding.jsx).
+  // This deploy is bound to exactly one school -- no picker, no fallback.
+  if (branding.loading) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card"><p className="muted">Loading...</p></div>
+      </div>
+    )
+  }
+  if (!branding.schoolId) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <p className="muted">This deployment isn't linked to a school. Check VITE_SCHOOL_SLUG.</p>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -184,11 +202,6 @@ export default function LoginPage() {
             Staff
           </button>
         </div>
-
-        <label className="auth-field">
-          <span>School ID</span>
-          <input value={schoolId} onChange={(e) => setSchoolId(e.target.value)} type="number" />
-        </label>
 
         {info && <p className="muted">{info}</p>}
 

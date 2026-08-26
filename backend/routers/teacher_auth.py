@@ -35,7 +35,9 @@ async def teacher_login_step1(data: TeacherLoginStep1, db: Session = Depends(get
     if not teacher or not teacher.active or not verify_password(data.password, teacher.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    await create_and_send_otp(db, teacher.phone, purpose="2fa")
+    if not await create_and_send_otp(db, teacher.phone, purpose="2fa"):
+        raise HTTPException(status_code=502, detail="Failed to send verification code. Try again.")
+        
     pending_token = make_pending_2fa_token(
         str(teacher.id), "teacher", teacher.phone, school_id=data.school_id,
         extra={"teacher_name": teacher.name, "subject": teacher.subject, "actual_role": teacher.role},

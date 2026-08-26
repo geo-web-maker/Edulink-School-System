@@ -72,7 +72,8 @@ async def superadmin_login_step1(data: SuperadminLoginStep1, db: Session = Depen
     if not account or not verify_password(data.password, account.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    await create_and_send_otp(db, account.phone, purpose="2fa")
+    if not await create_and_send_otp(db, account.phone, purpose="2fa"):
+        raise HTTPException(status_code=502, detail="Failed to send verification code. Try again.")
     pending_token = make_pending_2fa_token(
         str(account.id), "superadmin", account.phone, extra={"username": account.username}
     )

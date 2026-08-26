@@ -120,7 +120,8 @@ async def forgot_password(data: ForgotPassword, db: Session = Depends(get_sessio
         select(Teacher).where(Teacher.phone == data.phone, Teacher.school_id == data.school_id)
     ).first()
     if teacher and teacher.active:
-        await create_and_send_otp(db, teacher.phone, purpose="reset")
+        if not await create_and_send_otp(db, teacher.phone, purpose="reset"):
+            raise HTTPException(status_code=502, detail="Failed to send verification code. Try again.")
     # Same response either way -- don't leak whether the phone is registered.
     return {"message": "If that account exists, a reset code was sent by SMS."}
 

@@ -27,7 +27,7 @@ async def create_and_send_otp(db: Session, phone: str, purpose: str = "2fa") -> 
     db.add(OTPStore(phone=phone, otp=otp, expires_at=expires, purpose=purpose))
     db.commit()
     label = {"login": "login code", "2fa": "verification code", "reset": "password reset code", "parent_login": "login code"}.get(purpose, "code")
-    await send_sms(phone, f"Your EduLink {label} is {otp}. Valid for {OTP_VALID_MINUTES} minutes.")
+    return await send_sms(phone, f"Your EduLink {label} is {otp}. Valid for {OTP_VALID_MINUTES} minutes.")
 
 
 def verify_and_consume_otp(db: Session, phone: str, otp: str, purpose: str = "2fa") -> bool:

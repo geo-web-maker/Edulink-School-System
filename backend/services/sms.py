@@ -9,8 +9,9 @@ async def send_sms(phone: str, message: str) -> bool:
     if number.startswith("0"):
         number = "256" + number[1:]
 
-    async with httpx.AsyncClient() as client:
-        r = await client.get(
+    try:
+        async with httpx.AsyncClient() as client:
+            r = await client.get(
             "https://www.egosms.co/api/v1/plain/",
             params={
                 "username": EGOSMS_USERNAME,
@@ -24,3 +25,6 @@ async def send_sms(phone: str, message: str) -> bool:
         )
         print(f"[EgoSMS] To {phone}: {r.text}")
         return "OK" in r.text.upper()
+    except httpx.HTTPError as e:
+        print(f"[EgoSMS] Connection error sending to {phone}: {e}")
+        return False

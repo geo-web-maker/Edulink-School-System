@@ -1,3 +1,7 @@
+import httpx
+
+from ..config import EGOSMS_PASSWORD, EGOSMS_SENDER, EGOSMS_USERNAME
+
 async def send_sms(phone: str, message: str) -> bool:
     """Send SMS via EgoSMS Uganda. Falls back to console log if unconfigured
     (dev/local), so the OTP flow works with zero external setup."""

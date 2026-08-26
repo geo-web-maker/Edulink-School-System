@@ -36,7 +36,8 @@ async def request_otp(data: OTPRequest, db: Session = Depends(get_session)):
         )
     ).first()
     if student:
-        await create_and_send_otp(db, data.phone, purpose="parent_login")
+        if not await create_and_send_otp(db, data.phone, purpose="parent_login"):
+            raise HTTPException(status_code=502, detail="Failed to send verification code. Try again.")
     return {"message": "If that phone is registered, a login code was sent by SMS."}
 
 

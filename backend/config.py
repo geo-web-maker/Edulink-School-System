@@ -21,6 +21,20 @@ if not SECRET_KEY:
             "Refusing to start with a guessable JWT signing key."
         )
 
+# CORS: explicit origin list. "*" cannot be combined with
+# allow_credentials=True (Starlette drops the ACAO header entirely when
+# it is), so the real deployed frontend origin(s) must be named here.
+# Comma-separated in the env var, e.g.
+# "https://edulink-school-system.vercel.app,http://localhost:5173"
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv(
+        "ALLOWED_ORIGINS",
+        "https://edulink-school-system.vercel.app,http://localhost:5173",
+    ).split(",")
+    if o.strip()
+]
+
 # Neon Postgres in prod, local SQLite for dev with zero setup.
 # Guide S2: Postgres via Neon, not Mongo/Supabase -- relational integrity
 # for School -> Student -> Submission -> Mark.

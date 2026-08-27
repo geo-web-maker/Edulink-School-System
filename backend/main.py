@@ -13,9 +13,11 @@ from .routers import admin, grading, parent, parent_auth, schools_public, supera
 
 app = FastAPI(title="EduLink API")
 
+from .config import ALLOWED_ORIGINS
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # tighten to the deployed frontend origin(s) in production
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

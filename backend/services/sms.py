@@ -16,7 +16,7 @@ async def send_sms(phone: str, message: str) -> bool:
     try:
         async with httpx.AsyncClient() as client:
             r = await client.get(
-            "https://www.egosms.co/api/v1/plain/",
+            "https://comms.egosms.co/api/v1/plain/",
             params={
                 "username": EGOSMS_USERNAME,
                 "password": EGOSMS_PASSWORD,

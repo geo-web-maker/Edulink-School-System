@@ -21,15 +21,22 @@ import AdminStudents from "./routes/admin/Students"
 import AdminTeachers from "./routes/admin/Teachers"
 import AdminSubmissions from "./routes/admin/Submissions"
 import AdminSettings from "./routes/admin/Settings"
-import SchoolEnrollment from "./routes/admin/SchoolEnrollment"
+import SuperadminSchools from "./routes/superadmin/Schools"
 
 // Guide S3 auth flow table, reproduced as routing:
-//   superadmin -> /admin/* (+ school enrollment)
-//   admin      -> /admin/* (school-scoped)
+//   superadmin -> /superadmin/* (own shell -- provisioning/oversight only)
+//   admin      -> /admin/* (school-scoped, incl. impersonated superadmin sessions)
 //   teacher    -> /teacher/*
 //   parent     -> /parent/*
 // Client-side route guards are UX only (S9 rule #1) -- every screen's
 // data still comes from an endpoint that independently checks role.
+//
+// Guide-driven split: superadmin no longer shares AdminShell/AdminNav with
+// school admin (that "admin + one Enrollment tab" shape was the bug --
+// see chat history). Superadmin's own shell only has schools/provisioning
+// pages; to touch a specific school's Students/Teachers/Submissions/
+// Settings it impersonates that school's admin account (Schools.jsx
+// "View as admin"), landing in the *same* /admin/* shell a real admin uses.
 
 const PARENT_NAV = [
   { to: "/parent/home", label: "Home" },
@@ -39,21 +46,16 @@ const TEACHER_NAV = [
   { to: "/teacher/notes", label: "Notes" },
   { to: "/teacher/profile", label: "Profile" },
 ]
-
-function AdminNav() {
-  const { user } = useAuth()
-  const items = [
-    { to: "/admin/dashboard", label: "Dashboard" },
-    { to: "/admin/students", label: "Students" },
-    { to: "/admin/teachers", label: "Teachers" },
-    { to: "/admin/submissions", label: "Submissions" },
-    { to: "/admin/settings", label: "Settings" },
-  ]
-  // Guide S12: superadmin = admin role with school-enrollment access,
-  // full Admin set plus cross-school scope.
-  if (user?.is_superadmin) items.push({ to: "/admin/enrollment", label: "Enrollment" })
-  return items
-}
+const ADMIN_NAV = [
+  { to: "/admin/dashboard", label: "Dashboard" },
+  { to: "/admin/students", label: "Students" },
+  { to: "/admin/teachers", label: "Teachers" },
+  { to: "/admin/submissions", label: "Submissions" },
+  { to: "/admin/settings", label: "Settings" },
+]
+const SUPERADMIN_NAV = [
+  { to: "/superadmin/schools", label: "Schools" },
+]
 
 function AppRoutes() {
   return (
@@ -102,6 +104,15 @@ function AppRoutes() {
         }
       />
 
+      <Route
+        path="/superadmin/*"
+        element={
+          <ProtectedRoute role="superadmin">
+            <SuperadminShell />
+          </ProtectedRoute>
+        }
+      />
+
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
@@ -109,17 +120,27 @@ function AppRoutes() {
 }
 
 function AdminShell() {
-  const items = AdminNav()
+  const { user } = useAuth()
   return (
-    <SidebarShell items={items} title="EduLink Admin">
+    <SidebarShell items={ADMIN_NAV} title="EduLink Admin" banner={user?.impersonated_by ? `Viewing as ${user.school_name || "this school"} (superadmin session)` : null}>
       <Routes>
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="students" element={<AdminStudents />} />
         <Route path="teachers" element={<AdminTeachers />} />
         <Route path="submissions" element={<AdminSubmissions />} />
         <Route path="settings" element={<AdminSettings />} />
-        <Route path="enrollment" element={<SchoolEnrollment />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
+      </Routes>
+    </SidebarShell>
+  )
+}
+
+function SuperadminShell() {
+  return (
+    <SidebarShell items={SUPERADMIN_NAV} title="EduLink Superadmin">
+      <Routes>
+        <Route path="schools" element={<SuperadminSchools />} />
+        <Route path="*" element={<Navigate to="schools" replace />} />
       </Routes>
     </SidebarShell>
   )

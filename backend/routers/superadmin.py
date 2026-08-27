@@ -23,11 +23,12 @@ from sqlmodel import Session, select
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, School, SuperadminAccount
+from ..models import GradeBand, GradingComponent, GradingScheme, School, SuperadminAccount, Student, Teacher
 from ..models.grading import default_a_level_bands_pre_2028, default_o_level_bands
 from ..services.cloudinary_upload import upload_logo
 from ..services.otp import create_and_send_otp, verify_and_consume_otp
-from ..services.passwords import hash_password, verify_password
+from ..services.passwords import generate_temp_password, hash_password, verify_password
+from ..services.sms import send_sms
 
 
 def _slugify(name: str) -> str:
@@ -105,6 +106,14 @@ class EnrollSchool(BaseModel):
     level: str
     offers_o_level: bool = False
     offers_a_level: bool = False
+    # Guide-driven fix: enrollment previously created only the School row +
+    # grading schemes, with no production path to that school's first admin
+    # account (dev.py:/seed was the only thing that ever created one). These
+    # two fields close that gap -- reuses the exact temp-password + SMS +
+    # must_change_password pattern already used for teacher creation
+    # (routers/admin.py:create_teacher), just issued by superadmin instead.
+    admin_name: str
+    admin_phone: str
 
 
 def _seed_scheme(db: Session, school_id: int, name: str, level: str, outcome_type: str, components: list, bands: list):
@@ -121,7 +130,7 @@ def _seed_scheme(db: Session, school_id: int, name: str, level: str, outcome_typ
 
 
 @router.post("/schools")
-def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
     if data.level not in ("primary", "secondary"):
         raise HTTPException(status_code=400, detail="level must be primary or secondary")
 
@@ -175,13 +184,71 @@ def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin), db: S
         schemes_created.append(s.id)
 
     db.refresh(school)
-    return {"school": school.model_dump(), "grading_scheme_ids": schemes_created}
+
+    # Create the school's first admin account -- the same temp-password
+    # pattern as create_teacher (routers/admin.py), just issued here so
+    # enrollment hands off a working login instead of a dead-end school.
+    temp_password = generate_temp_password()
+    admin = Teacher(
+        school_id=school.id, name=data.admin_name, subject="", phone=data.admin_phone, role="admin",
+        password_hash=hash_password(temp_password), must_change_password=True, active=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+    await send_sms(
+        data.admin_phone,
+        f"An EduLink admin account for {school.name} was created. Temporary password: {temp_password} "
+        "You'll be asked to set a new password on first login.",
+    )
+
+    return {
+        "school": school.model_dump(),
+        "grading_scheme_ids": schemes_created,
+        "admin": admin.model_dump(exclude={"password_hash"}),
+    }
 
 
 @router.get("/schools")
 def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    # Cross-school overview (guide-driven addition): cheap aggregate counts
+    # alongside the bare rows so superadmin's schools list is actually an
+    # overview, not just a picker.
     schools = db.exec(select(School)).all()
-    return {"schools": [s.model_dump() for s in schools]}
+    out = []
+    for s in schools:
+        student_count = len(db.exec(select(Student).where(Student.school_id == s.id)).all())
+        teacher_count = len(db.exec(select(Teacher).where(Teacher.school_id == s.id)).all())
+        has_admin = db.exec(select(Teacher).where(Teacher.school_id == s.id, Teacher.role == "admin")).first() is not None
+        out.append({**s.model_dump(), "student_count": student_count, "teacher_count": teacher_count, "has_admin": has_admin})
+    return {"schools": out}
+
+
+# -- Impersonation ("view as school admin") -----------------------------------
+# Guide-driven addition, replacing the earlier school_id-picker idea: rather
+# than every admin endpoint needing to accept a superadmin-supplied
+# school_id, superadmin exchanges its own token for a short-lived, real
+# admin token scoped to one school via the school's own admin account. From
+# that point on it's just an ordinary admin session running the exact same
+# /admin/* pages/endpoints -- no plumbing changes needed there.
+
+@router.post("/schools/{school_id}/impersonate")
+def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    admin = db.exec(
+        select(Teacher).where(Teacher.school_id == school_id, Teacher.role == "admin", Teacher.active == True)  # noqa: E712
+    ).first()
+    if not admin:
+        raise HTTPException(status_code=404, detail="This school has no active admin account yet")
+
+    token = make_token(
+        str(admin.id), "admin", school_id,
+        extra={"impersonated_by": payload.get("username", payload.get("sub"))},
+        expiry_minutes=60,
+    )
+    return {"token": token, "school_name": school.name, "admin_name": admin.name}
 
 
 # -- Branding (guide-driven addition) -----------------------------------------

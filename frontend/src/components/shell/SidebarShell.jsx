@@ -6,7 +6,7 @@ import SyncStatus from "../SyncStatus"
 // its place here" (admin) and "smaller sidebar... fewer sections than
 // admin, same shell pattern, sized down" (teacher). One component,
 // `items` prop varies the size/content -- not two separate shells.
-export default function SidebarShell({ items, title, children }) {
+export default function SidebarShell({ items, title, children, banner }) {
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -32,6 +32,10 @@ export default function SidebarShell({ items, title, children }) {
       </aside>
 
       <div className="shell__main">
+        {/* Guide-driven addition: surfaced when the JWT carries
+            impersonated_by, so an admin session started via superadmin
+            "View as admin" is never ambiguous. */}
+        {banner && <div className="shell__banner">{banner}</div>}
         <header className="shell__topbar">
           <input className="shell__search" placeholder="Search..." aria-label="Search" />
           <SyncStatus />

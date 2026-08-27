@@ -84,6 +84,19 @@ export function AuthProvider({ children }) {
     return "admin"
   }
 
+  // Guide-driven addition: superadmin "view as admin" -- exchanges the
+  // superadmin token for a short-lived real admin token scoped to one
+  // school (routers/superadmin.py:impersonate_school_admin). The resulting
+  // session is an ordinary admin session in every way except it carries
+  // impersonated_by/school_name for the AdminShell banner.
+  const impersonateSchool = async (schoolId) => {
+    const data = await api(`/api/superadmin/schools/${schoolId}/impersonate`, { method: "POST" })
+    const adminUser = { role: "admin", name: data.admin_name, school_name: data.school_name, impersonated_by: true }
+    setSession(data.token, adminUser)
+    setUser(adminUser)
+    return "admin"
+  }
+
   const logout = () => {
     clearSession()
     setUser(null)
@@ -102,6 +115,7 @@ export function AuthProvider({ children }) {
         verifyParentOtp,
         requestSuperadminLogin,
         verifySuperadminOtp,
+        impersonateSchool,
         logout,
       }}
     >

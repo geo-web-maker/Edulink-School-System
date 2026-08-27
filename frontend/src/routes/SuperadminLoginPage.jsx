@@ -33,7 +33,7 @@ export default function SuperadminLoginPage() {
     setError(""); setBusy(true)
     try {
       await verifySuperadminOtp(pendingToken, otp)
-      navigate("/admin/dashboard")
+      navigate("/superadmin/schools")
     } catch (err) {
       setError(err.message || "Invalid code")
     } finally {

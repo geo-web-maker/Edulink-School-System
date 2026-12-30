@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
 
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, School, Student, SuperadminAccount, Teacher
+from ..models import GradeBand, GradingComponent, GradingScheme, School, Student, SuperadminAccount, Teacher, TeacherSubjectAssignment
 from ..models.grading import default_o_level_bands
 from ..services.passwords import hash_password
 
@@ -18,7 +18,7 @@ DEV_SUPERADMIN_PASSWORD = "superadmin-pass-123"
 
 @router.post("/seed")
 def seed(db: Session = Depends(get_session)):
-    school = School(name="Greenhill Secondary School", location="Kampala", plan="paid", level="secondary", offers_o_level=True)
+    school = School(name="Greenhill Secondary School", location="Kampala", plan="standard", level="secondary", offers_o_level=True)
     db.add(school)
     db.commit()
     db.refresh(school)
@@ -33,14 +33,21 @@ def seed(db: Session = Depends(get_session)):
 
     teacher = Teacher(
         school_id=school.id, name="Ms. Nakato", subject="Mathematics", phone="+256700000010",
-        role="teacher", password_hash=hash_password(DEV_TEACHER_PASSWORD),
+        can_teach=True, is_admin=False, password_hash=hash_password(DEV_TEACHER_PASSWORD),
     )
     db.add(teacher)
     admin = Teacher(
         school_id=school.id, name="Mr. Byarugaba", subject="Administration", phone="+256700000020",
-        role="admin", password_hash=hash_password(DEV_ADMIN_PASSWORD),
+        can_teach=False, is_admin=True, is_staff=True, is_owner=True,  # M12: first admin is the owner
+        password_hash=hash_password(DEV_ADMIN_PASSWORD),
     )
     db.add(admin)
+    db.commit()
+    db.refresh(teacher)
+    # M04: marks/class access is scoped by explicit assignment rows.
+    db.add(TeacherSubjectAssignment(
+        school_id=school.id, teacher_id=teacher.id, subject="Mathematics", class_name="S4 Blue",
+    ))
     db.commit()
 
     # Also seed a superadmin account directly (bypassing /bootstrap,

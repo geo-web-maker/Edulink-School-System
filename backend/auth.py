@@ -1,18 +1,14 @@
-"""
-JWT issuing/verification + role & school-scope guards.
+"""JWT issuing and audience-aware role/school-scope guards.
 
-Guide S9 rule #1 and #2, non-negotiable:
-  - every /api/admin|teacher|parent/* endpoint validates role from the
-    JWT itself, never from which route the client hit.
-  - school_id is *derived from the token*, never trusted from the
-    request body/query. Routers must use `payload["school_id"]`, not
-    a client-supplied school_id, when filtering data.
+Every access token carries a single audience: parent, teacher, admin or
+superadmin. The role and audience must agree at every protected route.
+School scope continues to come only from the signed token.
 """
 from datetime import datetime, timedelta
 from typing import Optional
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlmodel import Session
 
@@ -20,28 +16,38 @@ from .config import JWT_ALGORITHM, JWT_EXPIRY_DAYS, SECRET_KEY
 from .database import get_session
 
 security = HTTPBearer(auto_error=False)
+VALID_AUDIENCES = {"parent", "teacher", "admin", "superadmin"}
+RESERVED_CLAIMS = {"sub", "role", "school_id", "exp", "aud"}
 
 
-RESERVED_CLAIMS = {"sub", "role", "school_id", "exp"}
+def _audience_for_role(role: str) -> str:
+    if role.startswith("pending_2fa:") or role.startswith("must_change_password:"):
+        audience = role.split(":", 1)[1]
+    else:
+        audience = role
+    if audience not in VALID_AUDIENCES:
+        raise ValueError(f"Unsupported token role/audience: {role}")
+    return audience
 
 
-def make_token(sub: str, role: str, school_id: Optional[int], extra: dict = None, expiry_minutes: Optional[int] = None):
+def make_token(
+    sub: str,
+    role: str,
+    school_id: Optional[int],
+    extra: dict = None,
+    expiry_minutes: Optional[int] = None,
+):
     extra = extra or {}
-    # A key in `extra` silently overwriting sub/role/school_id/exp is
-    # exactly the bug that broke the pending-2FA token below (an
-    # "role": teacher.role entry in `extra` overwrote the intended
-    # "pending_2fa:teacher" role because dict-merge order let it win
-    # silently). Fail loudly instead of relying on every future caller
-    # to remember not to do this.
     collisions = RESERVED_CLAIMS & extra.keys()
     if collisions:
         raise ValueError(f"make_token: extra claims collide with reserved fields: {collisions}")
+    audience = _audience_for_role(role)
     exp = (
         datetime.utcnow() + timedelta(minutes=expiry_minutes)
         if expiry_minutes is not None
         else datetime.utcnow() + timedelta(days=JWT_EXPIRY_DAYS)
     )
-    payload = {"sub": sub, "role": role, "school_id": school_id, "exp": exp, **extra}
+    payload = {"sub": sub, "role": role, "school_id": school_id, "aud": audience, "exp": exp, **extra}
     return jwt.encode(payload, SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
@@ -49,23 +55,19 @@ PENDING_2FA_MINUTES = 5
 
 
 def make_pending_2fa_token(sub: str, pending_role: str, phone: str, school_id: Optional[int] = None, extra: dict = None):
-    """Guide-driven addition: step 1 (password check) and step 2 (OTP
-    check) of teacher/superadmin login must be tied together, or
-    verify-2fa becomes an OTP-guessing endpoint that never actually
-    required the password. This short-lived, single-purpose token is
-    what ties them -- role is always "pending_2fa:<...>" so it can
-    never be accepted by require_role() on a real endpoint.
-
-    school_id is a real, named parameter here (not stuffed into
-    `extra`) for the same reason `make_token` guards against reserved-
-    key collisions above -- a teacher login pending-token does need to
-    carry which school they're logging into."""
-    return make_token(sub, f"pending_2fa:{pending_role}", school_id, {"phone": phone, **(extra or {})}, expiry_minutes=PENDING_2FA_MINUTES)
+    """Tie the OTP step to the password-verified role and identity."""
+    return make_token(
+        sub,
+        f"pending_2fa:{pending_role}",
+        school_id,
+        {"phone": phone, **(extra or {})},
+        expiry_minutes=PENDING_2FA_MINUTES,
+    )
 
 
 def require_pending_2fa(pending_role: str):
     def _check(payload=Depends(decode_token)):
-        if payload.get("role") != f"pending_2fa:{pending_role}":
+        if payload.get("role") != f"pending_2fa:{pending_role}" or payload.get("aud") != pending_role:
             raise HTTPException(status_code=401, detail="Password verification required first")
         return payload
     return _check
@@ -75,31 +77,31 @@ MUST_CHANGE_PASSWORD_MINUTES = 15
 
 
 def make_must_change_password_token(sub: str, role: str, school_id: Optional[int]):
-    """Guide-driven addition: an account with must_change_password=True
-    (temp password on creation, or after a forgot-password reset) must be
-    stuck to *only* the change-password endpoint until it's cleared --
-    not just a client-side suggestion. Same short-lived, single-purpose
-    token pattern as the pending-2FA handoff; role is prefixed so it can
-    never be accepted anywhere a real session token is required."""
-    return make_token(sub, f"must_change_password:{role}", school_id, expiry_minutes=MUST_CHANGE_PASSWORD_MINUTES)
+    return make_token(
+        sub,
+        f"must_change_password:{role}",
+        school_id,
+        expiry_minutes=MUST_CHANGE_PASSWORD_MINUTES,
+    )
 
 
 def require_must_change_password_token(*roles: str):
     def _check(payload=Depends(decode_token)):
         prefix = payload.get("role", "")
-        if not prefix.startswith("must_change_password:") or prefix.split(":", 1)[1] not in roles:
+        target_role = prefix.split(":", 1)[1] if prefix.startswith("must_change_password:") else None
+        if target_role not in roles or payload.get("aud") != target_role:
             raise HTTPException(status_code=401, detail="Password change required first")
         return payload
     return _check
 
 
 def decode_token_raw(token: str) -> dict:
-    """For tokens received in a request body rather than the Authorization
-    header -- the pending_token round-trip in the two-step teacher/
-    superadmin login is the only current use (see routers/teacher_auth.py,
-    routers/superadmin.py)."""
+    """Decode tokens supplied in a request body (OTP/password handoffs)."""
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        # PyJWT otherwise rejects a token merely because it contains an
+        # audience when no expected audience was supplied. Route guards
+        # below perform the explicit role/audience comparison.
+        return jwt.decode(token, SECRET_KEY, algorithms=[JWT_ALGORITHM], options={"verify_aud": False})
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Code expired, please log in again")
     except Exception:
@@ -112,42 +114,226 @@ def decode_token(creds: HTTPAuthorizationCredentials = Depends(security)):
     return decode_token_raw(creds.credentials)
 
 
+ADMIN_PAGE_PREFIXES = {
+    "/api/admin/dashboard": "dashboard",
+    "/api/admin/performance": "analytics",
+    "/api/admin/analytics": "analytics",
+    "/api/admin/reports": "analytics",
+    "/api/admin/students": "students",
+    "/api/admin/teachers": "teachers",
+    "/api/admin/attendance": "attendance",
+    "/api/admin/timetable": "timetable",
+    "/api/admin/periods": "timetable",
+    "/api/admin/cover-requests": "timetable",
+    "/api/admin/bursar": "bursar",
+    "/api/admin/discipline": "discipline",
+    "/api/admin/communications": "communications",
+    "/api/admin/submissions": "submissions",
+    "/api/admin/uneb": "submissions",
+    "/api/admin/grading-schemes": "settings",
+    "/api/admin/grading": "settings",
+    "/api/admin/settings": "settings",
+    "/api/admin/results": "settings",
+    "/api/admin/staff": "staff",
+}
+PAGE_MODULES = {
+    "analytics": "analytics", "attendance": "attendance", "timetable": "timetable",
+    "bursar": "bursar", "discipline": "discipline", "communications": "communications",
+    "submissions": "uneb",
+}
+
+
+ROLE_PATH_MODULES = (
+    ("/api/teacher/attendance", "attendance"),
+    ("/api/teacher/timetable", "timetable"),
+    ("/api/teacher/discipline", "discipline"),
+    ("/api/teacher/analytics", "analytics"),
+    ("/api/teacher/uneb", "uneb"),
+    ("/api/teacher/messages", "communications"),
+    ("/api/parent/fees", "bursar"),
+    ("/api/parent/discipline", "discipline"),
+    ("/api/parent/messages", "communications"),
+    ("/api/parent/notification-settings", "communications"),
+)
+
+def _check_path_module(db, school_id: int, path: str):
+    for prefix, module in ROLE_PATH_MODULES:
+        if path == prefix or path.startswith(prefix + "/"):
+            if not school_module_enabled(db, school_id, module):
+                raise HTTPException(status_code=402, detail={"detail": "module_not_enabled", "module": module})
+            return
+
+
+def school_module_enabled(db, school_id: int, module: str) -> bool:
+    """Return the effective school feature value (explicit override wins)."""
+    from .models import School, SchoolFeature
+    from sqlmodel import select
+    feature = db.exec(select(SchoolFeature).where(
+        SchoolFeature.school_id == school_id, SchoolFeature.feature == module
+    )).first()
+    if feature is not None:
+        return bool(feature.enabled)
+    school = db.get(School, school_id)
+    plan_defaults = {
+        "basic_trial": {"attendance": True, "timetable": True, "uneb": True},
+        "standard": {"attendance": True, "timetable": True, "uneb": True,
+                     "communications": True, "bursar": True, "discipline": True},
+        "premium": {key: True for key in {"attendance", "timetable", "uneb", "communications", "bursar", "discipline", "analytics", "pdf_reports"}},
+    }
+    return bool(plan_defaults.get(getattr(school, "plan", "basic_trial"), plan_defaults["basic_trial"]).get(module, False))
+
+
+def _check_school_module(db, school_id: int, page: str):
+    module = PAGE_MODULES.get(page)
+    if module and not school_module_enabled(db, school_id, module):
+        raise HTTPException(status_code=402, detail={"detail": "module_not_enabled", "module": module})
+
+
+def _check_subscription(db, school_id: int, role: str, path: str):
+    if role not in {"admin", "teacher"}:
+        return
+    if path.startswith("/api/admin/subscription") or path.startswith("/api/admin/support"):
+        return
+    from datetime import date, timedelta
+    from .models import School
+    from .services.clock import school_today
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    if school.status == "suspended":
+        raise HTTPException(status_code=402, detail="subscription_suspended")
+    if school.access_end:
+        try:
+            end = date.fromisoformat(school.access_end[:10])
+        except ValueError:
+            return
+        grace = int(getattr(school, "grace_days", 7) or 7) if role == "teacher" else 0
+        if school_today() > end + timedelta(days=grace):
+            raise HTTPException(status_code=402, detail="subscription_expired")
+
+
+def _check_admin_page(db, payload: dict, request: Request, required_level: str | None = None):
+    path = request.url.path
+    page = next((value for prefix, value in ADMIN_PAGE_PREFIXES.items() if path == prefix or path.startswith(prefix + "/")), None)
+    if not page:
+        return
+    school_id = scoped_school_id(payload)
+    _check_subscription(db, school_id, "admin", path)
+    _check_school_module(db, school_id, page)
+    from .models import Teacher, StaffPageAccess
+    from sqlmodel import select
+    teacher = db.get(Teacher, int(payload["sub"]))
+    if teacher and teacher.is_owner:
+        return
+    access = db.exec(select(StaffPageAccess).where(
+        StaffPageAccess.school_id == school_id, StaffPageAccess.teacher_id == int(payload["sub"]),
+        StaffPageAccess.page == page,
+    )).first()
+    level = access.level if access else "off"
+    needed = required_level or ("view" if request.method in {"GET", "HEAD", "OPTIONS"} else "edit")
+    if needed == "edit" and level != "edit":
+        raise HTTPException(status_code=403, detail=f"You do not have edit access to {page}")
+    if needed == "view" and level not in {"view", "edit"}:
+        raise HTTPException(status_code=403, detail=f"You do not have access to {page}")
+
+
+def require_page(page: str, level: str = "view"):
+    if level not in {"view", "edit"}:
+        raise ValueError("level must be view or edit")
+    def _check(request: Request, payload=Depends(decode_token), db: Session = Depends(get_session)):
+        if payload.get("role") != "admin" or payload.get("aud") != "admin":
+            raise HTTPException(status_code=403, detail="Admin access required")
+        school_id = scoped_school_id(payload)
+        _check_subscription(db, school_id, "admin", request.url.path)
+        _check_school_module(db, school_id, page)
+        from .models import Teacher, StaffPageAccess
+        from sqlmodel import select
+        teacher = db.get(Teacher, int(payload["sub"]))
+        if teacher and teacher.is_owner:
+            return payload
+        access = db.exec(select(StaffPageAccess).where(
+            StaffPageAccess.school_id == school_id, StaffPageAccess.teacher_id == int(payload["sub"]),
+            StaffPageAccess.page == page,
+        )).first()
+        allowed = access.level if access else "off"
+        if level == "edit" and allowed != "edit":
+            raise HTTPException(status_code=403, detail=f"You do not have edit access to {page}")
+        if level == "view" and allowed not in {"view", "edit"}:
+            raise HTTPException(status_code=403, detail=f"You do not have access to {page}")
+        return payload
+    return _check
+
+
 def require_role(*roles: str):
+    """Require both the named role and its matching token audience.
+
+    Teacher/admin sessions are also checked against their independent
+    Teacher.can_teach / Teacher.is_admin identity flags on every request,
+    so revocation and permission changes take effect immediately.
     """
-    Superadmin is modeled as an admin-role token with school_id=None
-    plus an `is_superadmin: true` claim (see routers/superadmin.py),
-    so `require_role("admin")` naturally covers both unless a route
-    calls `require_superadmin` explicitly for cross-school actions.
-    """
-    def _check(payload=Depends(decode_token), db: Session = Depends(get_session)):
-        if payload.get("role") not in roles:
+    def _check(request: Request, payload=Depends(decode_token), db: Session = Depends(get_session)):
+        role = payload.get("role")
+        if role not in roles or payload.get("aud") != role:
             raise HTTPException(status_code=403, detail="Forbidden")
-        # Security-critical fix: revoke_teacher (routers/admin.py) only
-        # flips Teacher.active in the DB -- a JWT already issued to that
-        # teacher/admin is self-contained and stays valid for up to
-        # JWT_EXPIRY_DAYS regardless, so without this check "revoke" did
-        # not actually cut off access until the token naturally expired.
-        # Only teacher/admin roles map to a Teacher row; superadmin
-        # (is_superadmin=True) and parent tokens have nothing to check
-        # here and are left alone.
-        if payload.get("role") in ("teacher", "admin") and not payload.get("is_superadmin"):
+
+        resolved_school_id = getattr(request.state, "resolved_school_id", None)
+        if resolved_school_id is not None and payload.get("school_id") != resolved_school_id:
+            raise HTTPException(status_code=404, detail="Resource not found")
+
+        if role in ("teacher", "admin"):
             from .models import Teacher
-            teacher = db.get(Teacher, int(payload["sub"]))
-            if not teacher or not teacher.active:
+            try:
+                teacher_id = int(payload["sub"])
+            except (KeyError, TypeError, ValueError):
+                raise HTTPException(status_code=401, detail="Invalid account")
+            teacher = db.get(Teacher, teacher_id)
+            if not teacher or not teacher.active or teacher.removed_at:
                 raise HTTPException(status_code=401, detail="Account revoked")
+            if role == "teacher" and not teacher.can_teach:
+                raise HTTPException(status_code=403, detail="Teacher access not enabled")
+            if role == "admin" and not teacher.is_admin:
+                raise HTTPException(status_code=403, detail="Admin access not enabled")
+            token_school_id = payload.get("school_id")
+            if token_school_id is None:
+                raise HTTPException(status_code=403, detail="No school scope on token")
+            # Subscription enforcement must not depend on a verified Host header;
+            # local/dev and native clients still carry a signed school scope.
+            _check_subscription(db, int(token_school_id), role, request.url.path)
+            if role == "admin":
+                _check_admin_page(db, payload, request)
+            else:
+                _check_path_module(db, int(token_school_id), request.url.path)
+        elif role == "parent":
+            token_school_id = payload.get("school_id")
+            if token_school_id is None:
+                raise HTTPException(status_code=403, detail="No school scope on token")
+            # Parent APIs must apply the same school feature entitlements as
+            # the staff workspace; native clients cannot bypass this via Host.
+            _check_path_module(db, int(token_school_id), request.url.path)
+        return payload
+    return _check
+
+
+def require_owner():
+    """Admin role plus school-owner status, for settings that must not be
+    delegated through page access (domains, mobile builds)."""
+    base = require_role("admin")
+    def _check(request: Request, payload=Depends(base), db: Session = Depends(get_session)):
+        from .models import Teacher
+        teacher = db.get(Teacher, int(payload["sub"]))
+        if not teacher or not teacher.is_owner:
+            raise HTTPException(status_code=403, detail="Only the school owner can do this")
         return payload
     return _check
 
 
 def require_superadmin(payload=Depends(decode_token)):
-    if payload.get("role") != "admin" or not payload.get("is_superadmin"):
+    if payload.get("role") != "superadmin" or payload.get("aud") != "superadmin" or not payload.get("is_superadmin"):
         raise HTTPException(status_code=403, detail="Superadmin only")
     return payload
 
 
 def scoped_school_id(payload: dict) -> int:
-    """Every query filter should route through this, not payload['school_id'] directly,
-    so there is exactly one place that would need to change if the claim name ever does."""
     school_id = payload.get("school_id")
     if school_id is None and not payload.get("is_superadmin"):
         raise HTTPException(status_code=403, detail="No school scope on token")

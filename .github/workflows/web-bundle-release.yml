@@ -1,0 +1,138 @@
+name: EduLink web bundle release
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Role app to publish as a school-neutral web bundle
+        required: true
+        type: choice
+        options: [parent, teacher, admin, superadmin]
+        default: parent
+      release_notes:
+        description: Optional release notes shown in the mobile update notice
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+timeout-minutes: 30
+concurrency:
+  group: edulink-web-bundle-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      APP: ${{ inputs.app }}
+      EDULINK_CONTROL_API_URL: ${{ secrets.EDULINK_CONTROL_API_URL }}
+      RELEASE_PUBLISH_KEY: ${{ secrets.RELEASE_PUBLISH_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_REGION: ${{ secrets.S3_REGION }}
+      S3_KEY: ${{ secrets.S3_KEY }}
+      S3_SECRET: ${{ secrets.S3_SECRET }}
+      S3_BUCKET_PRIVATE: ${{ secrets.S3_BUCKET_PRIVATE }}
+      RELEASE_NOTES: ${{ inputs.release_notes }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate release configuration
+        run: |
+          set -euo pipefail
+          for name in EDULINK_CONTROL_API_URL RELEASE_PUBLISH_KEY S3_ENDPOINT S3_KEY S3_SECRET S3_BUCKET_PRIVATE; do
+            [[ -n "${!name}" ]] || { echo "Missing repository secret: ${name}"; exit 1; }
+          done
+          [[ ${#RELEASE_PUBLISH_KEY} -ge 32 ]]
+
+      - name: Install backend and workspace dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+          npm install --no-audit --no-fund
+
+      - name: Run the full release gate
+        run: node scripts/pre-apk-release.mjs
+
+      - name: Reserve the next web version and native compatibility floor
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            -H "X-Release-Key: ${RELEASE_PUBLISH_KEY}" \
+            "${EDULINK_CONTROL_API_URL%/}/api/app-bundles/${APP}/next-version" \
+            -o "${RUNNER_TEMP}/next-version.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          value = json.loads(Path(os.environ["RUNNER_TEMP"] + "/next-version.json").read_text())
+          version = value.get("version", "")
+          parts = version.split(".")
+          if len(parts) != 3 or not all(part.isdigit() for part in parts):
+              raise SystemExit("Backend returned an invalid apk.a.b web version")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"VITE_BUNDLE_VERSION={version}\n")
+              env.write(f"BUNDLE_VERSION={version}\n")
+              env.write(f"MIN_NATIVE_VERSION_CODE={int(value.get('min_native_version_code', 1))}\n")
+          PY
+
+      - name: Build the selected school-neutral role app
+        env:
+          VITE_NATIVE_APP: "false"
+        run: |
+          # Intentionally do not inject VITE_API_URL, VITE_SCHOOL_SLUG or school branding.
+          npm run build --workspace="@edulink/${APP}"
+
+      - name: Verify school-neutral build inputs and output
+        run: |
+          set -euo pipefail
+          [[ -z "${VITE_API_URL:-}" && -z "${VITE_SCHOOL_SLUG:-}" ]]
+          test -s "apps/${APP}/dist/index.html"
+          test ! -e "apps/${APP}/dist/native-config.json"
+
+      - name: Zip dist with index.html at the archive root
+        run: |
+          cd "apps/${APP}/dist"
+          zip -qr "${RUNNER_TEMP}/bundle.zip" .
+
+      - name: Upload bundle to private object storage
+        run: |
+          python scripts/upload_web_bundle.py \
+            --zip "${RUNNER_TEMP}/bundle.zip" \
+            --app "${APP}" \
+            --version "${BUNDLE_VERSION}" \
+            > "${RUNNER_TEMP}/bundle-upload.json"
+
+      - name: Publish the checksum-verified release record
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          upload = json.loads(Path(os.environ["RUNNER_TEMP"] + "/bundle-upload.json").read_text())
+          body = {
+            "app": os.environ["APP"],
+            "version": os.environ["BUNDLE_VERSION"],
+            "min_native_version_code": int(os.environ["MIN_NATIVE_VERSION_CODE"]),
+            "bundle_object_key": upload["bundle_object_key"],
+            "sha256": upload["sha256"],
+            "size_bytes": int(upload["size_bytes"]),
+            "release_notes": os.environ.get("RELEASE_NOTES", "")[:2000],
+          }
+          request = urllib.request.Request(
+            f"{os.environ['EDULINK_CONTROL_API_URL'].rstrip('/')}/api/app-bundles/releases",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "X-Release-Key": os.environ["RELEASE_PUBLISH_KEY"]},
+            method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+            print(response.read().decode())
+          PY

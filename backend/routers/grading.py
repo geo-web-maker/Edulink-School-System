@@ -70,7 +70,7 @@ class GradeRequest(BaseModel):
 
 @router.post("/grade")
 def grade(
-    data: GradeRequest, payload=Depends(require_role("admin", "teacher")), db: Session = Depends(get_session)
+    data: GradeRequest, payload=Depends(require_role("admin")), db: Session = Depends(get_session)
 ):
     """Thin HTTP wrapper over services.grading_engine -- used by the marks
     grid (guide S6) to preview a computed grade before submit."""

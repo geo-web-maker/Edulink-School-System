@@ -1,0 +1,21 @@
+{
+  "name": "@edulink/superadmin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@edulink/api-client": "1.0.0",
+    "@edulink/auth": "1.0.0",
+    "@edulink/config": "1.0.0",
+    "@edulink/sync": "1.0.0",
+    "@edulink/ui": "1.0.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.30.4"
+  }
+}

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="EduLink" shape-rendering="geometricPrecision">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#163b78"/>
+      <stop offset="0.55" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#60a5fa" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#071a36" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <circle cx="256" cy="246" r="184" fill="#ffffff" opacity=".055"/>
+  <g filter="url(#shadow)">
+    <path d="M256 196c-44-34-111-47-166-30v190c58-17 121-4 166 31 45-35 108-48 166-31V166c-55-17-122-4-166 30Z" fill="#fff" opacity=".98"/>
+    <path d="M256 196c-44-34-111-47-166-30v190c58-17 121-4 166 31Z" fill="#eff6ff"/>
+    <path d="M256 196c44-34 111-47 166-30v190c-58-17-121-4-166 31Z" fill="#fff"/>
+    <path d="M256 196v191" fill="none" stroke="#0f766e" stroke-width="13" stroke-linecap="round"/>
+    <path d="M115 218c44-8 83 0 113 19M115 263c42-7 79 0 113 18M397 218c-44-8-83 0-113 19M397 263c-42-7-79 0-113 18" fill="none" stroke="#b7c9e5" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <g fill="none" stroke="#a7f3d0" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M177 135c0-27 22-49 49-49h18"/>
+    <path d="M335 135c0-27-22-49-49-49h-18"/>
+  </g>
+  <circle cx="256" cy="86" r="20" fill="#a7f3d0" stroke="#eafff5" stroke-width="7"/>
+  <circle cx="177" cy="135" r="13" fill="#34d399"/>
+  <circle cx="335" cy="135" r="13" fill="#34d399"/>
+</svg>

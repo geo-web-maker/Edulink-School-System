@@ -11,3 +11,5 @@ class ResultsRelease(SQLModel, table=True):
     year: int
     published: bool = False
     published_at: Optional[str] = None
+    grading_version: int = 0
+    snapshot_json: str = "{}"

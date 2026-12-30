@@ -7,14 +7,14 @@
   body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #1e293b; }
   .header { display: flex; align-items: center; border-bottom: 3px solid {{ school.primary_color }}; padding-bottom: 12px; margin-bottom: 20px; }
   .header img { height: 56px; margin-right: 16px; }
-  .header h1 { font-size: 20px; margin: 0; color: {{ school.primary_color }}; }
+  .header h1 { font-size: 20px; margin: 0; color: {{ brand_text_color }}; }
   .header p { margin: 2px 0 0; color: #64748b; font-size: 12px; }
   h2 { font-size: 16px; margin-bottom: 2px; }
   .muted { color: #64748b; font-size: 12px; margin-top: 0; }
   table { width: 100%; border-collapse: collapse; margin-top: 16px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; }
-  th { background: {{ school.secondary_color }}22; color: {{ school.primary_color }}; }
-  .grade { font-weight: bold; color: {{ school.primary_color }}; }
+  th { background: {{ school.secondary_color }}22; color: {{ brand_text_color }}; }
+  .grade { font-weight: bold; color: {{ brand_text_color }}; }
   .footer { margin-top: 32px; font-size: 11px; color: #94a3b8; text-align: center; }
 </style>
 </head>
@@ -27,8 +27,8 @@
     </div>
   </div>
 
-  <h2>{{ student.name }}</h2>
-  <p class="muted">Class: {{ student.class_name }} &middot; {{ term }} {{ year }} &middot; Average: {{ average }}%</p>
+  <h2>{{ student_name_at_release or student.name }}</h2>
+  <p class="muted">Class: {{ class_name_at_release or student.class_name }} &middot; {{ term }} {{ year }} &middot; Average: {{ average }}%</p>
 
   <table>
     <thead>

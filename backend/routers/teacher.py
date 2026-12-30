@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -7,7 +8,8 @@ from sqlmodel import Session, select
 
 from ..auth import require_role, scoped_school_id
 from ..database import get_session
-from ..models import Student, SubjectSubmission, StudentMark, Teacher, TeacherNote, TeacherSubjectAssignment
+from ..models import Student, SubjectSubmission, StudentMark, Teacher, TeacherNote, TeacherSubjectAssignment, ClassTeacher
+from ..models import StudentComponentScore, IdempotencyRecord
 from ..services.cloudinary_upload import upload_note_attachment
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher"])
@@ -19,7 +21,7 @@ router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 def get_notes(
     share_level: str = "all",
     subject: str = "",
-    payload=Depends(require_role("teacher", "admin")),
+    payload=Depends(require_role("teacher")),
     db: Session = Depends(get_session),
 ):
     school_id = scoped_school_id(payload)
@@ -47,7 +49,7 @@ async def create_note(
     class_name: str = Form(...),
     share_level: str = Form("private"),
     files: List[UploadFile] = File(default=[]),
-    payload=Depends(require_role("teacher", "admin")),
+    payload=Depends(require_role("teacher")),
     db: Session = Depends(get_session),
 ):
     school_id = scoped_school_id(payload)
@@ -90,7 +92,7 @@ def update_note(
     subject: str = Form(...),
     class_name: str = Form(...),
     share_level: str = Form("private"),
-    payload=Depends(require_role("teacher", "admin")),
+    payload=Depends(require_role("teacher")),
     db: Session = Depends(get_session),
 ):
     note = db.get(TeacherNote, note_id)
@@ -109,7 +111,7 @@ def update_note(
 
 @router.post("/notes/{note_id}/save")
 def save_note_to_mine(
-    note_id: int, payload=Depends(require_role("teacher", "admin")), db: Session = Depends(get_session)
+    note_id: int, payload=Depends(require_role("teacher")), db: Session = Depends(get_session)
 ):
     school_id = scoped_school_id(payload)
     original = db.get(TeacherNote, note_id)
@@ -144,8 +146,9 @@ def save_note_to_mine(
 
 class MarkEntry(BaseModel):
     student_id: int
-    mark: int
+    mark: Optional[int] = None
     out_of: int = 100
+    components: Optional[dict[str, Optional[float]]] = None
 
 
 class SubmitMarks(BaseModel):
@@ -154,10 +157,77 @@ class SubmitMarks(BaseModel):
     year: int
     marks: List[MarkEntry]
     comment: str = ""
-    # Sync support (guide S4): the client sends back the `version` it last
-    # saw for this submission so the server can detect a conflicting
-    # offline-queued edit rather than silently overwriting it.
+    subject: Optional[str] = None
+    status: str = "submitted"  # draft | submitted
     base_version: Optional[int] = None
+    client_id: Optional[str] = None
+
+
+def _round_half_up(value: float, decimals: int = 0) -> float:
+    from decimal import Decimal, ROUND_HALF_UP
+    quantum = Decimal("1").scaleb(-decimals)
+    return float(Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP))
+
+
+def _teacher_mark_assignments(db: Session, school_id: int, teacher_id: int) -> list[dict]:
+    assignments = db.exec(select(TeacherSubjectAssignment).where(
+        TeacherSubjectAssignment.school_id == school_id,
+        TeacherSubjectAssignment.teacher_id == teacher_id)).all()
+    if assignments:
+        return [{"class_name": row.class_name, "subject": row.subject} for row in assignments]
+    teacher = db.get(Teacher, teacher_id)
+    class_roles = db.exec(select(ClassTeacher).where(
+        ClassTeacher.school_id == school_id, ClassTeacher.teacher_id == teacher_id)).all()
+    if teacher and teacher.subject:
+        return [{"class_name": row.class_name, "subject": teacher.subject} for row in class_roles]
+    return []
+
+
+def _assert_mark_assignment(db: Session, school_id: int, teacher_id: int, class_name: str, subject: str) -> None:
+    allowed = _teacher_mark_assignments(db, school_id, teacher_id)
+    if not any(row["class_name"] == class_name and row["subject"] == subject for row in allowed):
+        raise HTTPException(status_code=403, detail="You are not assigned to this subject and class")
+
+
+@router.get("/marks-assignments")
+def marks_assignments(payload=Depends(require_role("teacher")), db: Session = Depends(get_session)):
+    return {"assignments": _teacher_mark_assignments(db, scoped_school_id(payload), int(payload["sub"]))}
+
+
+@router.get("/marks-sheet")
+def marks_sheet(class_name: str, subject: str, term: str, year: int,
+                payload=Depends(require_role("teacher")), db: Session = Depends(get_session)):
+    from ..services.grading_profiles import resolve_profile
+    school_id = scoped_school_id(payload); teacher_id = int(payload["sub"])
+    _assert_mark_assignment(db, school_id, teacher_id, class_name, subject)
+    students = db.exec(select(Student).where(Student.school_id == school_id,
+        Student.class_name == class_name, Student.status == "active").order_by(Student.name)).all()
+    submission = db.exec(select(SubjectSubmission).where(
+        SubjectSubmission.school_id == school_id, SubjectSubmission.teacher_id == teacher_id,
+        SubjectSubmission.class_name == class_name, SubjectSubmission.subject == subject,
+        SubjectSubmission.term == term, SubjectSubmission.year == year)).first()
+    resolved = resolve_profile(db, school_id, class_name, term, year)
+    components = resolved["data"].get("components", [])
+    result = []
+    entered = 0
+    for student in students:
+        mark = db.exec(select(StudentMark).where(StudentMark.school_id == school_id,
+            StudentMark.student_id == student.id, StudentMark.submission_id == (submission.id if submission else -1))).first()
+        scores = {}
+        for component in components:
+            score = db.exec(select(StudentComponentScore).where(
+                StudentComponentScore.school_id == school_id, StudentComponentScore.mark_id == (mark.id if mark else -1),
+                StudentComponentScore.component_name == component["name"])).first()
+            scores[component["name"]] = score.score if score else None
+        complete = bool(components) and all(scores.get(c["name"]) is not None for c in components)
+        if not components:
+            complete = bool(mark)
+        entered += int(complete)
+        result.append({"id": student.id, "name": student.name, "index_number": student.uneb_index_number,
+                       "scores": scores, "mark": mark.mark if mark else None, "version": mark.version if mark else 0})
+    return {"submission_id": submission.id if submission else None, "status": submission.status if submission else "new",
+            "version": submission.version if submission else 0, "components": components,
+            "students": result, "entered": entered, "total": len(students)}
 
 
 @router.post("/submit-marks")
@@ -166,95 +236,134 @@ def submit_marks(
     payload=Depends(require_role("teacher")),
     db: Session = Depends(get_session),
 ):
+    from ..services.grading_profiles import resolve_profile
     school_id = scoped_school_id(payload)
-    teacher = db.get(Teacher, int(payload["sub"]))
+    teacher_id = int(payload["sub"])
+    teacher = db.get(Teacher, teacher_id)
+    if not teacher or data.status not in {"draft", "submitted"}:
+        raise HTTPException(status_code=400, detail="Invalid submission")
+    if data.client_id:
+        prior = db.exec(select(IdempotencyRecord).where(IdempotencyRecord.school_id == school_id,
+            IdempotencyRecord.client_id == data.client_id)).first()
+        if prior:
+            if prior.kind != "marks.submit": raise HTTPException(status_code=409, detail="client_id already used for another operation")
+            return json.loads(prior.result_json)
 
-    # Guide-driven access control: if this teacher has any subject
-    # assignments on record, they may only submit for an assigned
-    # (subject, class) pair -- not just "any class, my display subject".
-    # No assignments on record at all = not yet configured by admin;
-    # falls back to the old teacher.subject-only behavior rather than
-    # locking every teacher out the moment this feature ships.
-    assignments = db.exec(
-        select(TeacherSubjectAssignment).where(TeacherSubjectAssignment.teacher_id == teacher.id)
-    ).all()
-    if assignments:
-        match = next((a for a in assignments if a.class_name == data.class_name), None)
-        if not match:
-            raise HTTPException(status_code=403, detail="You are not assigned to this class")
-        subject = match.subject
-    else:
-        subject = teacher.subject
+    assignments = _teacher_mark_assignments(db, school_id, teacher_id)
+    matches = [row for row in assignments if row["class_name"] == data.class_name and
+               (not data.subject or row["subject"] == data.subject)]
+    if not matches:
+        raise HTTPException(status_code=403, detail="You are not assigned to this class and subject")
+    subjects = {row["subject"] for row in matches}
+    if len(subjects) > 1 and not data.subject:
+        raise HTTPException(status_code=400, detail="Specify the subject for this class")
+    subject = data.subject or matches[0]["subject"]
+    _assert_mark_assignment(db, school_id, teacher_id, data.class_name, subject)
 
-    existing = db.exec(
-        select(SubjectSubmission).where(
-            SubjectSubmission.teacher_id == teacher.id,
-            SubjectSubmission.class_name == data.class_name,
-            SubjectSubmission.term == data.term,
-            SubjectSubmission.year == data.year,
-        )
-    ).first()
+    existing = db.exec(select(SubjectSubmission).where(
+        SubjectSubmission.school_id == school_id, SubjectSubmission.teacher_id == teacher_id,
+        SubjectSubmission.class_name == data.class_name, SubjectSubmission.subject == subject,
+        SubjectSubmission.term == data.term, SubjectSubmission.year == data.year)).first()
     if existing and existing.status == "approved":
         raise HTTPException(status_code=400, detail="Already approved, cannot edit")
-
     if existing and data.base_version is not None and existing.version != data.base_version:
-        # Optimistic-locking conflict: an offline-queued edit is stale
-        # against what the server now has. Surface it to the client's
-        # sync layer (lib/sync.js) instead of blindly overwriting.
-        raise HTTPException(
-            status_code=409,
-            detail={"message": "Submission changed since your last sync", "current_version": existing.version},
-        )
+        raise HTTPException(status_code=409, detail={"message": "Submission changed since your last sync", "current_version": existing.version})
 
+    resolved = resolve_profile(db, school_id, data.class_name, data.term, data.year)
+    components = resolved["data"].get("components", [])
     if not existing:
-        sub = SubjectSubmission(
-            school_id=school_id,
-            teacher_id=teacher.id,
-            subject=subject,
-            class_name=data.class_name,
-            term=data.term,
-            year=data.year,
-            status="submitted",
-            teacher_comment=data.comment,
-            submitted_at=datetime.now().isoformat(),
-            version=1,
-        )
-        db.add(sub)
-        db.commit()
-        db.refresh(sub)
+        submission = SubjectSubmission(school_id=school_id, teacher_id=teacher_id, subject=subject,
+            class_name=data.class_name, term=data.term, year=data.year, status="draft", version=0)
+        db.add(submission); db.flush()
     else:
-        existing.status = "submitted"
-        existing.teacher_comment = data.comment
-        existing.submitted_at = datetime.now().isoformat()
-        existing.updated_at = datetime.now().isoformat()
-        existing.version += 1
-        db.add(existing)
-        db.commit()
-        db.refresh(existing)
-        sub = existing
+        submission = existing
 
-    for entry in data.marks:
-        mark = db.exec(
-            select(StudentMark).where(
-                StudentMark.submission_id == sub.id, StudentMark.student_id == entry.student_id
-            )
-        ).first()
-        if mark:
-            mark.mark = entry.mark
-            mark.out_of = entry.out_of
-            mark.updated_at = datetime.now().isoformat()
-            mark.version += 1
-        else:
-            mark = StudentMark(
-                submission_id=sub.id,
-                student_id=entry.student_id,
-                school_id=school_id,
-                mark=entry.mark,
-                out_of=entry.out_of,
-            )
-        db.add(mark)
+    active_students = db.exec(select(Student).where(Student.school_id == school_id,
+        Student.class_name == data.class_name, Student.status == "active")).all()
+    allowed_student_ids = {s.id for s in active_students}
+    entries = {entry.student_id: entry for entry in data.marks}
+    if len(entries) != len(data.marks):
+        raise HTTPException(status_code=400, detail="Each student may appear only once in a marks submission")
+    for student_id in entries:
+        if student_id not in allowed_student_ids:
+            raise HTTPException(status_code=400, detail=f"Student {student_id} is not an active student in this class")
+
+    missing_students = []
+    for student in active_students:
+        entry = entries.get(student.id)
+        mark = db.exec(select(StudentMark).where(StudentMark.submission_id == submission.id,
+            StudentMark.student_id == student.id, StudentMark.school_id == school_id)).first()
+        if entry and entry.components is not None:
+            if not components:
+                raise HTTPException(status_code=400, detail="No components are configured in the grading profile")
+            allowed_names = {component["name"] for component in components}
+            unknown = set(entry.components) - allowed_names
+            if unknown: raise HTTPException(status_code=400, detail=f"Unknown component: {sorted(unknown)[0]}")
+            weighted = 0.0; complete = True
+            for component in components:
+                name = component["name"]; score = entry.components.get(name)
+                maximum = float(component["max_score"])
+                if score is None:
+                    complete = False
+                else:
+                    score = float(score)
+                    if score < 0 or score > maximum:
+                        raise HTTPException(status_code=400, detail=f"{student.name}: {name} must be between 0 and {maximum:g}")
+                    if not component.get("standalone"):
+                        weighted += (score / maximum) * float(component["weight_percent"])
+                existing_score = db.exec(select(StudentComponentScore).where(
+                    StudentComponentScore.school_id == school_id,
+                    StudentComponentScore.mark_id == (mark.id if mark else -1),
+                    StudentComponentScore.component_name == name)).first()
+                if mark:
+                    if existing_score:
+                        existing_score.score = score; existing_score.max_score = maximum
+                        existing_score.version += 1; existing_score.updated_at = datetime.utcnow().isoformat() + "Z"; db.add(existing_score)
+                    else:
+                        db.add(StudentComponentScore(school_id=school_id, mark_id=mark.id,
+                            component_name=name, score=score, max_score=maximum))
+            if not mark:
+                mark = StudentMark(school_id=school_id, submission_id=submission.id, student_id=student.id,
+                                   mark=_round_half_up(weighted) if complete else 0, out_of=100)
+                db.add(mark); db.flush()
+                for component in components:
+                    name = component["name"]
+                    if name in entry.components:
+                        db.add(StudentComponentScore(school_id=school_id, mark_id=mark.id,
+                            component_name=name, score=entry.components[name], max_score=float(component["max_score"])))
+            else:
+                mark.mark = _round_half_up(weighted) if complete else 0; mark.out_of = 100
+                mark.updated_at = datetime.utcnow().isoformat() + "Z"; mark.version += 1; db.add(mark)
+            if not complete: missing_students.append(student.name)
+        elif entry and entry.mark is not None:
+            if entry.mark < 0 or entry.mark > 100 or entry.out_of <= 0:
+                raise HTTPException(status_code=400, detail=f"{student.name}: mark must be between 0 and 100")
+            if not mark:
+                mark = StudentMark(school_id=school_id, submission_id=submission.id, student_id=student.id, mark=entry.mark, out_of=entry.out_of)
+            else:
+                mark.mark = entry.mark; mark.out_of = entry.out_of; mark.version += 1; mark.updated_at = datetime.utcnow().isoformat() + "Z"
+            db.add(mark)
+        elif components:
+            scores = db.exec(select(StudentComponentScore).where(
+                StudentComponentScore.school_id == school_id, StudentComponentScore.mark_id == (mark.id if mark else -1))).all() if mark else []
+            available = {score.component_name: score.score for score in scores}
+            if not all(available.get(component["name"]) is not None for component in components):
+                missing_students.append(student.name)
+
+    if data.status == "submitted" and components and missing_students:
+        raise HTTPException(status_code=400, detail={"message": "Complete every component before submitting", "students": sorted(set(missing_students))})
+    submission.status = data.status
+    submission.teacher_comment = data.comment
+    submission.submitted_at = datetime.utcnow().isoformat() + "Z" if data.status == "submitted" else None
+    submission.updated_at = datetime.utcnow().isoformat() + "Z"
+    submission.version += 1
+    db.add(submission)
+    result = {"message": "Marks saved as draft" if data.status == "draft" else "Marks submitted for review",
+              "submission_id": submission.id, "version": submission.version, "status": submission.status}
+    if data.client_id:
+        db.add(IdempotencyRecord(school_id=school_id, client_id=data.client_id, kind="marks.submit", result_json=json.dumps(result)))
     db.commit()
-    return {"message": "Marks submitted for review", "submission_id": sub.id, "version": sub.version}
+    return result
 
 
 @router.get("/students/{class_name}")
@@ -262,8 +371,10 @@ def get_class_students(
     class_name: str, payload=Depends(require_role("teacher")), db: Session = Depends(get_session)
 ):
     school_id = scoped_school_id(payload)
+    if not any(row["class_name"] == class_name for row in _teacher_mark_assignments(db, school_id, int(payload["sub"]))):
+        raise HTTPException(status_code=403, detail="You are not assigned to this class")
     students = db.exec(
-        select(Student).where(Student.school_id == school_id, Student.class_name == class_name)
+        select(Student).where(Student.school_id == school_id, Student.class_name == class_name, Student.status == "active")
     ).all()
     return {"students": [s.model_dump() for s in students]}
 
@@ -278,6 +389,7 @@ def my_submission_status(
     year = year or datetime.now().year
     subs = db.exec(
         select(SubjectSubmission).where(
+            SubjectSubmission.school_id == scoped_school_id(payload),
             SubjectSubmission.teacher_id == int(payload["sub"]),
             SubjectSubmission.term == term,
             SubjectSubmission.year == year,

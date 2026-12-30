@@ -1,0 +1,22 @@
+{
+  "name": "@edulink/ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./styles": "./src/styles.css",
+    "./theme": "./src/theme/ThemeProvider.jsx",
+    "./branding-colors": "./src/theme/branding-colors.js",
+    "./login/parent": "./src/login/ParentLoginPage.jsx",
+    "./login/staff": "./src/login/StaffLoginPage.jsx",
+    "./login/superadmin": "./src/login/SuperadminLoginPage.jsx",
+    "./ClientUpdateNotice": "./src/ClientUpdateNotice.jsx"
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.30.4",
+    "@edulink/auth": "1.0.0"
+  }
+}

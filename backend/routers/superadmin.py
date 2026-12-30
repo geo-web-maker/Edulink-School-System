@@ -14,18 +14,31 @@ than quietly picked: an ops runbook or CLI script that never exposes
 an HTTP endpoint at all would be stronger for production, but that's
 a deployment-process choice outside what this codebase can enforce.
 """
+import hashlib
+import hmac
+import io
+import json
 import re
+import secrets
+import zipfile
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
-from sqlmodel import Session, select
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select, update
 
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, School, SuperadminAccount, Student, Teacher
-from ..models.grading import default_a_level_bands_pre_2028, default_o_level_bands
+from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolSigningKey, SuperadminAccount, Student, Teacher
 from ..services.cloudinary_upload import upload_logo
+from ..services.branding import normalize_hex_color
+from ..services.delivery_storage import download_private, upload_private
+from ..services.signing_keys import (
+    decrypt_keystore_bytes, decrypt_secret_bundle, inspect_keystore_fingerprint,
+    generate_and_store_school_key, safe_keystore_filename,
+)
 from ..services.otp import create_and_send_otp, verify_and_consume_otp
 from ..services.passwords import generate_temp_password, hash_password, verify_password
 from ..services.sms import send_sms
@@ -89,13 +102,21 @@ class SuperadminLoginStep2(BaseModel):
 @router.post("/verify-2fa")
 def superadmin_login_step2(data: SuperadminLoginStep2, db: Session = Depends(get_session)):
     claims = decode_token_raw(data.pending_token)
-    if claims.get("role") != "pending_2fa:superadmin":
+    if claims.get("role") != "pending_2fa:superadmin" or claims.get("aud") != "superadmin":
         raise HTTPException(status_code=401, detail="Password verification required first")
     if not verify_and_consume_otp(db, claims["phone"], data.otp, purpose="2fa"):
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
-    token = make_token(claims["username"], "admin", None, {"is_superadmin": True})
-    return {"token": token}
+    token = make_token(claims["username"], "superadmin", None, {"is_superadmin": True})
+    return {
+        "token": token,
+        "user": {
+            "id": int(claims["sub"]),
+            "username": claims["username"],
+            "role": "superadmin",
+            "is_superadmin": True,
+        },
+    }
 
 
 # -- School enrollment (guide S5) --------------------------------------------
@@ -114,6 +135,7 @@ class EnrollSchool(BaseModel):
     # (routers/admin.py:create_teacher), just issued by superadmin instead.
     admin_name: str
     admin_phone: str
+    grading_preset_id: int | None = None
 
 
 def _seed_scheme(db: Session, school_id: int, name: str, level: str, outcome_type: str, components: list, bands: list):
@@ -154,34 +176,17 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     db.refresh(school)
 
     schemes_created = []
-
-    if data.level == "primary":
-        s = _seed_scheme(
-            db, school.id, "Primary (PLE)", "primary", "division_points",
-            components=[{"name": "exam", "weight_percent": 100, "sort_order": 0}],
-            bands=[],
-        )
-        schemes_created.append(s.id)
-
-    if data.level == "secondary" and data.offers_o_level:
-        s = _seed_scheme(
-            db, school.id, "O-level", "o_level", "letter",
-            components=[
-                {"name": "CA", "weight_percent": 20, "sort_order": 0},
-                {"name": "exam", "weight_percent": 80, "sort_order": 1},
-                {"name": "project_work", "weight_percent": 0, "standalone": True, "sort_order": 2},
-            ],
-            bands=default_o_level_bands(),
-        )
-        schemes_created.append(s.id)
-
-    if data.level == "secondary" and data.offers_a_level:
-        s = _seed_scheme(
-            db, school.id, "A-level (pre-2028 reform)", "a_level", "letter",
-            components=[{"name": "exam", "weight_percent": 100, "sort_order": 0}],
-            bands=default_a_level_bands_pre_2028(),
-        )
-        schemes_created.append(s.id)
+    # M15 is the single grading source of truth. New schools receive no
+    # hard-coded UNEB scheme; the owner may choose a verified starter preset.
+    if data.grading_preset_id is not None:
+        preset = db.get(GradingPreset, data.grading_preset_id)
+        if not preset:
+            raise HTTPException(status_code=404, detail="Grading preset not found")
+        level = "primary" if data.level == "primary" else "o_level" if data.offers_o_level else "a_level"
+        db.add(GradingProfile(school_id=school.id, scope_type="level", scope_value=level,
+            data_json=preset.data_json, version=1, preset_id=preset.id,
+            updated_by_type="superadmin", updated_by_id=str(payload.get("sub"))))
+        db.commit()
 
     db.refresh(school)
 
@@ -190,8 +195,8 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     # enrollment hands off a working login instead of a dead-end school.
     temp_password = generate_temp_password()
     admin = Teacher(
-        school_id=school.id, name=data.admin_name, subject="", phone=data.admin_phone, role="admin",
-        password_hash=hash_password(temp_password), must_change_password=True, active=True,
+        school_id=school.id, name=data.admin_name, subject="", phone=data.admin_phone,
+        can_teach=False, is_admin=True, is_staff=True, is_owner=True, password_hash=hash_password(temp_password), must_change_password=True, active=True,
     )
     db.add(admin)
     db.commit()
@@ -202,10 +207,22 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
         "You'll be asked to set a new password on first login.",
     )
 
+    # A signing key is created automatically during enrollment whenever the
+    # private storage and encryption master key have been configured. The
+    # school remains enrolled if infrastructure is not ready; the response
+    # records the outstanding operational setup without exposing secrets.
+    signing_key_status = "pending_configuration"
+    try:
+        generate_and_store_school_key(school.id, db)
+        signing_key_status = "ready"
+    except Exception:
+        signing_key_status = "pending_configuration"
+
     return {
         "school": school.model_dump(),
         "grading_scheme_ids": schemes_created,
         "admin": admin.model_dump(exclude={"password_hash"}),
+        "mobile_signing_key": signing_key_status,
     }
 
 
@@ -219,9 +236,151 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
     for s in schools:
         student_count = len(db.exec(select(Student).where(Student.school_id == s.id)).all())
         teacher_count = len(db.exec(select(Teacher).where(Teacher.school_id == s.id)).all())
-        has_admin = db.exec(select(Teacher).where(Teacher.school_id == s.id, Teacher.role == "admin")).first() is not None
-        out.append({**s.model_dump(), "student_count": student_count, "teacher_count": teacher_count, "has_admin": has_admin})
+        has_admin = db.exec(select(Teacher).where(Teacher.school_id == s.id, Teacher.is_admin.is_(True))).first() is not None
+        signing_key = db.exec(select(SchoolSigningKey).where(SchoolSigningKey.school_id == s.id)).first()
+        out.append({
+            **s.model_dump(),
+            "student_count": student_count,
+            "teacher_count": teacher_count,
+            "has_admin": has_admin,
+            "mobile_signing_key_ready": signing_key is not None,
+            "mobile_signing_certificate_fingerprint": signing_key.certificate_fingerprint if signing_key else None,
+        })
     return {"schools": out}
+
+
+# -- Per-school Android signing-key vault ------------------------------------
+
+@router.post("/schools/{school_id}/signing-key")
+def create_school_signing_key(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    existing = db.exec(select(SchoolSigningKey).where(SchoolSigningKey.school_id == school_id)).first()
+    if existing:
+        return {"status": "ready", "certificate_fingerprint": existing.certificate_fingerprint}
+    try:
+        row = generate_and_store_school_key(school_id, db)
+    except Exception as exc:
+        # No secret values or storage details are returned to the browser.
+        raise HTTPException(status_code=503, detail="Could not create the school's encrypted signing key; check server vault configuration") from exc
+    return {"status": "ready", "certificate_fingerprint": row.certificate_fingerprint}
+
+
+@router.get("/schools/{school_id}/signing-key/backup")
+def backup_school_signing_key(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    row = db.exec(select(SchoolSigningKey).where(SchoolSigningKey.school_id == school_id)).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Signing key not found")
+    try:
+        encrypted_keystore = download_private(row.object_key)
+        # Confirm the backup can be decrypted and its clear JKS metadata agrees
+        # with the stored alias and certificate fingerprint before export.
+        clear_keystore = decrypt_keystore_bytes(school_id, encrypted_keystore)
+        secret_bundle = decrypt_secret_bundle(school_id, row.encrypted_secrets)
+        if not hmac.compare_digest(str(secret_bundle.get("alias", "")), row.key_alias):
+            raise ValueError("Signing-key alias metadata does not match")
+        actual_fingerprint = inspect_keystore_fingerprint(
+            clear_keystore, row.key_alias, secret_bundle.get("store_password", "")
+        )
+        if not hmac.compare_digest(
+            actual_fingerprint.replace(":", ""), row.certificate_fingerprint.replace(":", "")
+        ):
+            raise ValueError("Signing-key certificate fingerprint does not match")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The encrypted signing-key backup could not be verified") from exc
+    manifest = {
+        "format": "edulink-school-signing-key-v1",
+        "school_id": school_id,
+        "key_alias": row.key_alias,
+        "encrypted_secrets": row.encrypted_secrets,
+        "certificate_fingerprint": row.certificate_fingerprint,
+        "created_at": row.created_at,
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+        archive.writestr("keystore.jks.aesgcm", encrypted_keystore)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_keystore_filename(school_id)}.zip"', "Cache-Control": "no-store"},
+    )
+
+
+@router.post("/schools/{school_id}/signing-key/restore")
+async def restore_school_signing_key(
+    school_id: int,
+    backup: UploadFile = File(...),
+    payload=Depends(require_superadmin),
+    db: Session = Depends(get_session),
+):
+    if not db.get(School, school_id):
+        raise HTTPException(status_code=404, detail="School not found")
+    contents = await backup.read(5 * 1024 * 1024 + 1)
+    if len(contents) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Encrypted backup exceeds 5 MB")
+    try:
+        with zipfile.ZipFile(io.BytesIO(contents), "r") as archive:
+            archive_names = archive.namelist()
+            names = set(archive_names)
+            if len(archive_names) != 2 or names != {"manifest.json", "keystore.jks.aesgcm"}:
+                raise ValueError("Unexpected backup contents")
+            if archive.getinfo("manifest.json").file_size > 1024 * 1024 or archive.getinfo("keystore.jks.aesgcm").file_size > 4 * 1024 * 1024:
+                raise ValueError("Backup member exceeds the allowed uncompressed size")
+            manifest = json.loads(archive.read("manifest.json"))
+            encrypted_keystore = archive.read("keystore.jks.aesgcm")
+        if manifest.get("format") != "edulink-school-signing-key-v1" or int(manifest.get("school_id", -1)) != school_id:
+            raise ValueError("Backup belongs to a different school or format")
+        encrypted_secrets = str(manifest["encrypted_secrets"])
+        secrets_bundle = decrypt_secret_bundle(school_id, encrypted_secrets)
+        clear_keystore = decrypt_keystore_bytes(school_id, encrypted_keystore)
+        manifest_alias = str(manifest.get("key_alias", ""))
+        secret_alias = str(secrets_bundle.get("alias", ""))
+        if not secret_alias or not clear_keystore or not hmac.compare_digest(manifest_alias, secret_alias):
+            raise ValueError("Backup is incomplete or the key aliases do not match")
+        fingerprint = str(manifest.get("certificate_fingerprint", "")).upper()
+        actual_fingerprint = inspect_keystore_fingerprint(
+            clear_keystore, secret_alias, secrets_bundle.get("store_password", "")
+        )
+        if not re.fullmatch(r"[0-9A-F:]{32,128}", fingerprint) or not hmac.compare_digest(
+            fingerprint.replace(":", ""), actual_fingerprint.replace(":", "")
+        ):
+            raise ValueError("Certificate fingerprint does not match the restored keystore")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Backup is invalid, belongs to another school, or cannot be decrypted with the configured master key") from exc
+
+    object_key = f"signing-keys/school-{school_id}/restore-{secrets.token_hex(16)}.jks.aesgcm"
+    try:
+        upload_private(object_key, encrypted_keystore, "application/octet-stream")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not restore encrypted signing key to private storage") from exc
+    row = db.exec(select(SchoolSigningKey).where(SchoolSigningKey.school_id == school_id)).first()
+    if row:
+        old_object_key = row.object_key
+        row.object_key = object_key
+        row.key_alias = str(manifest["key_alias"])
+        row.encrypted_secrets = encrypted_secrets
+        row.certificate_fingerprint = fingerprint
+        row.updated_at = datetime.utcnow().isoformat()
+    else:
+        old_object_key = None
+        row = SchoolSigningKey(
+            school_id=school_id,
+            object_key=object_key,
+            key_alias=str(manifest["key_alias"]),
+            encrypted_secrets=encrypted_secrets,
+            certificate_fingerprint=fingerprint,
+        )
+    db.add(row)
+    db.commit()
+    if old_object_key and old_object_key != object_key:
+        try:
+            from ..services.delivery_storage import delete_private
+            delete_private(old_object_key)
+        except Exception:
+            pass
+    return {"status": "restored", "certificate_fingerprint": fingerprint}
 
 
 # -- Impersonation ("view as school admin") -----------------------------------
@@ -238,17 +397,87 @@ def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     admin = db.exec(
-        select(Teacher).where(Teacher.school_id == school_id, Teacher.role == "admin", Teacher.active == True)  # noqa: E712
+        select(Teacher).where(Teacher.school_id == school_id, Teacher.is_admin == True, Teacher.active == True)  # noqa: E712
     ).first()
     if not admin:
         raise HTTPException(status_code=404, detail="This school has no active admin account yet")
 
+    # Do not write the admin JWT into the superadmin origin's localStorage:
+    # the apps may be deployed on different origins. Exchange a random,
+    # short-lived, one-use code inside the destination admin app instead.
+    handoff_code = secrets.token_urlsafe(32)
+    grant = ImpersonationGrant(
+        code_hash=hashlib.sha256(handoff_code.encode("utf-8")).hexdigest(),
+        admin_id=admin.id,
+        school_id=school_id,
+        requested_by=str(payload.get("username", payload.get("sub", "superadmin"))),
+        expires_at=(datetime.utcnow() + timedelta(minutes=2)).isoformat(),
+        created_at=datetime.utcnow().isoformat(),
+    )
+    db.add(grant)
+    db.commit()
+    return {
+        "handoff_code": handoff_code,
+        "school_name": school.name,
+        "admin_name": admin.name,
+        "expires_in_seconds": 120,
+    }
+
+
+class ImpersonationExchange(BaseModel):
+    code: str = Field(min_length=30, max_length=128)
+
+
+@router.post("/impersonation/exchange")
+def exchange_impersonation_code(data: ImpersonationExchange, db: Session = Depends(get_session)):
+    """Exchange a destination-app handoff code for a normal admin session.
+
+    This is intentionally unauthenticated, but the code has 256 bits of
+    entropy, is stored only as a digest, expires after two minutes, and is
+    consumed atomically. It cannot mint a superadmin session.
+    """
+    code_hash = hashlib.sha256(data.code.encode("utf-8")).hexdigest()
+    now = datetime.utcnow().isoformat()
+    result = db.exec(
+        update(ImpersonationGrant)
+        .where(
+            ImpersonationGrant.code_hash == code_hash,
+            ImpersonationGrant.used == False,  # noqa: E712
+            ImpersonationGrant.expires_at > now,
+        )
+        .values(used=True)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=401, detail="Invalid, expired, or already used handoff code")
+    db.commit()
+
+    grant = db.exec(select(ImpersonationGrant).where(ImpersonationGrant.code_hash == code_hash)).first()
+    admin = db.get(Teacher, grant.admin_id) if grant else None
+    if not admin or not admin.active or not admin.is_admin or admin.school_id != grant.school_id:
+        raise HTTPException(status_code=403, detail="School admin access is no longer available")
+    school = db.get(School, grant.school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+
     token = make_token(
-        str(admin.id), "admin", school_id,
-        extra={"impersonated_by": payload.get("username", payload.get("sub"))},
+        str(admin.id),
+        "admin",
+        grant.school_id,
+        extra={"teacher_name": admin.name, "subject": admin.subject, "impersonated_by": grant.requested_by},
         expiry_minutes=60,
     )
-    return {"token": token, "school_name": school.name, "admin_name": admin.name}
+    return {
+        "token": token,
+        "user": {
+            "id": admin.id,
+            "name": admin.name,
+            "role": "admin",
+            "school_id": grant.school_id,
+            "school_name": school.name,
+            "impersonated_by": grant.requested_by,
+        },
+    }
 
 
 # -- Branding (guide-driven addition) -----------------------------------------
@@ -270,9 +499,15 @@ async def update_branding(
     if not school:
         raise HTTPException(status_code=404)
     if primary_color:
-        school.primary_color = primary_color
+        try:
+            school.primary_color = normalize_hex_color(primary_color)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
     if secondary_color:
-        school.secondary_color = secondary_color
+        try:
+            school.secondary_color = normalize_hex_color(secondary_color)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
     if logo is not None:
         contents = await logo.read()
         school.logo_url = upload_logo(contents, school_id)

@@ -1,0 +1,17 @@
+{
+  "name": "@edulink/config",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./vite": "./src/vite.js",
+    "./native": "./src/native.js"
+  },
+  "peerDependencies": {
+    "vite": "5.4.21"
+  },
+  "dependencies": {
+    "@capacitor/core": "7.6.11"
+  }
+}

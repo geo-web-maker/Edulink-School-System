@@ -1,0 +1,245 @@
+name: EduLink Android APK build
+
+on:
+  workflow_dispatch:
+    inputs:
+      school_slug:
+        description: School slug (used for traceability; authoritative identity comes from the build context)
+        required: true
+        type: string
+      app:
+        description: Native application to build
+        required: true
+        type: choice
+        options: [parent]
+        default: parent
+      version:
+        description: APK version from the backend
+        required: true
+        type: string
+      build_id:
+        description: Backend MobileBuild record id
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+timeout-minutes: 45
+concurrency:
+  group: edulink-android-${{ inputs.build_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      EDULINK_CONTROL_API_URL: ${{ secrets.EDULINK_CONTROL_API_URL }}
+      MOBILE_BUILD_TOKEN: ${{ secrets.MOBILE_BUILD_TOKEN }}
+      KEY_ENCRYPTION_MASTER_KEY: ${{ secrets.KEY_ENCRYPTION_MASTER_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_REGION: ${{ secrets.S3_REGION }}
+      S3_KEY: ${{ secrets.S3_KEY }}
+      S3_SECRET: ${{ secrets.S3_SECRET }}
+      S3_BUCKET_PRIVATE: ${{ secrets.S3_BUCKET_PRIVATE }}
+      BUILD_ID: ${{ inputs.build_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Validate build inputs and required secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${{ inputs.app }}" == "parent" ]]
+          [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "${BUILD_ID}" =~ ^[0-9]+$ ]]
+          for name in EDULINK_CONTROL_API_URL MOBILE_BUILD_TOKEN KEY_ENCRYPTION_MASTER_KEY S3_ENDPOINT S3_KEY S3_SECRET S3_BUCKET_PRIVATE; do
+            [[ -n "${!name}" ]] || { echo "Missing repository secret: ${name}"; exit 1; }
+          done
+
+      - name: Install backend and workspace dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+          npm install --no-audit --no-fund
+
+      - name: Run the full release gate
+        run: node scripts/pre-apk-release.mjs
+
+      - name: Fetch the authoritative school build context
+        shell: bash
+        run: |
+          set -euo pipefail
+          API="${EDULINK_CONTROL_API_URL%/}"
+          curl --fail --silent --show-error \
+            -H "X-Mobile-Build-Token: ${MOBILE_BUILD_TOKEN}" \
+            "${API}/api/mobile-builds/${BUILD_ID}/build-context" \
+            -o "${RUNNER_TEMP}/build-context.json"
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          context = json.loads(Path(os.environ["RUNNER_TEMP"] + "/build-context.json").read_text())
+          if context.get("app") != "parent":
+              raise SystemExit("Only the Parent native shell is enabled in this phase")
+          if context.get("version") != os.environ["EXPECTED_VERSION"]:
+              raise SystemExit("Dispatched version does not match the authoritative build context")
+          if context.get("school_slug") != os.environ["EXPECTED_SCHOOL_SLUG"]:
+              raise SystemExit("Dispatched school slug does not match the authoritative build context")
+          if not re.fullmatch(r"ug(?:\.[a-z][a-z0-9]*){2,3}", context.get("app_id", "")):
+              raise SystemExit("Invalid school app id in build context")
+          if not str(context.get("api_base_url", "")).startswith("https://"):
+              raise SystemExit("School API origin must use HTTPS")
+          app_name = re.sub(r"[\r\n]+", " ", str(context.get("app_name") or "EduLink Parent"))[:70].strip()
+          env_lines = {
+              "APP_VERSION": context["version"],
+              "ANDROID_VERSION_CODE": str(int(context["version_code"])),
+              "CAP_APP_ID": context["app_id"],
+              "APP_NAME": app_name or "EduLink Parent",
+              "VITE_BUNDLE_VERSION": context["version"],
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key, value in env_lines.items():
+                  if "\n" in value or "\r" in value:
+                      raise SystemExit(f"Unsafe environment value: {key}")
+                  env.write(f"{key}={value}\n")
+          PY
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          EXPECTED_SCHOOL_SLUG: ${{ inputs.school_slug }}
+
+      - name: Decrypt the school's signing key in the ephemeral runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/edulink-signing"
+          chmod 700 "${RUNNER_TEMP}/edulink-signing"
+          python scripts/decrypt_signing_key.py \
+            --context "${RUNNER_TEMP}/build-context.json" \
+            --output-dir "${RUNNER_TEMP}/edulink-signing" \
+            > "${RUNNER_TEMP}/decrypted-key-paths.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          value = json.loads(Path(os.environ["RUNNER_TEMP"] + "/decrypted-key-paths.json").read_text())
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"EDULINK_KEYSTORE_PATH={value['keystore_path']}\n")
+              env.write(f"EDULINK_SIGNING_PROPERTIES_FILE={value['properties_path']}\n")
+          PY
+
+      - name: Build the Parent web assets without a service worker
+        env:
+          VITE_NATIVE_APP: "true"
+        run: npm run build --workspace=@edulink/parent
+
+      - name: Generate the Capacitor Android project
+        working-directory: apps/parent
+        run: npx cap add android
+
+      - name: Generate Parent Android icons and splash resources
+        run: npm run assets:parent:android
+
+      - name: Sync Capacitor
+        working-directory: apps/parent
+        run: npx cap sync android
+
+      - name: Embed immutable school configuration and apply Android overrides
+        run: |
+          python scripts/create_native_config.py \
+            --context "${RUNNER_TEMP}/build-context.json" \
+            --output apps/parent/android/app/src/main/assets/native-config.json
+          node scripts/apply_android_overrides.mjs
+
+      - name: Build debug APK for native-shell smoke testing
+        working-directory: apps/parent/android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Preserve debug APK as a CI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: edulink-parent-debug-${{ inputs.school_slug }}-${{ inputs.version }}
+          path: apps/parent/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Build signed release APK
+        working-directory: apps/parent/android
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Verify APK signature and calculate checksum
+        run: |
+          mkdir -p "${RUNNER_TEMP}/release"
+          cp apps/parent/android/app/build/outputs/apk/release/app-release.apk "${RUNNER_TEMP}/release/edulink-parent.apk"
+          python scripts/inspect_apk.py \
+            --apk "${RUNNER_TEMP}/release/edulink-parent.apk" \
+            --apksigner "${ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" \
+            > "${RUNNER_TEMP}/apk-inspection.json"
+
+      - name: Upload APK to private school-scoped storage
+        run: |
+          python scripts/upload_mobile_apk.py \
+            --apk "${RUNNER_TEMP}/release/edulink-parent.apk" \
+            --context "${RUNNER_TEMP}/build-context.json" \
+            > "${RUNNER_TEMP}/apk-upload.json"
+
+      - name: Publish verified build result to EduLink
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          upload = json.loads((root / "apk-upload.json").read_text())
+          inspection = json.loads((root / "apk-inspection.json").read_text())
+          context = json.loads((root / "build-context.json").read_text())
+          body = {
+            "apk_object_key": upload["apk_object_key"],
+            "sha256": inspection["sha256"],
+            "size_bytes": inspection["size_bytes"],
+            "certificate_fingerprint": inspection["certificate_fingerprint"],
+          }
+          import urllib.request
+          request = urllib.request.Request(
+            f"{os.environ['EDULINK_CONTROL_API_URL'].rstrip('/')}/api/mobile-builds/{os.environ['BUILD_ID']}/complete",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "X-Mobile-Build-Token": os.environ["MOBILE_BUILD_TOKEN"]},
+            method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+            print(response.read().decode())
+          PY
+
+      - name: Mark build failed in EduLink
+        if: failure()
+        continue-on-error: true
+        env:
+          FAILURE_REASON: "Android build workflow failed; inspect the GitHub Actions log for the failing step."
+        run: |
+          curl --silent --show-error --fail -X POST \
+            -H "X-Mobile-Build-Token: ${MOBILE_BUILD_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg reason "$FAILURE_REASON" '{reason:$reason}')" \
+            "${EDULINK_CONTROL_API_URL%/}/api/mobile-builds/${BUILD_ID}/failed" || true
+
+      - name: Remove decrypted signing material
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/edulink-signing" "${RUNNER_TEMP}/build-context.json" "${RUNNER_TEMP}/decrypted-key-paths.json"

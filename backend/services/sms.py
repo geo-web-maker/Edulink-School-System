@@ -1,11 +1,14 @@
 import httpx
 
-from ..config import EGOSMS_PASSWORD, EGOSMS_SENDER, EGOSMS_USERNAME
+from ..config import EGOSMS_PASSWORD, EGOSMS_SENDER, EGOSMS_USERNAME, ENVIRONMENT
 
 async def send_sms(phone: str, message: str) -> bool:
     """Send SMS via EgoSMS Uganda. Falls back to console log if unconfigured
     (dev/local), so the OTP flow works with zero external setup."""
     if not EGOSMS_USERNAME or not EGOSMS_PASSWORD:
+        if ENVIRONMENT != "development":
+            print("[SMS] Provider credentials are not configured; refusing to fake delivery")
+            return False
         print(f"[SMS MOCK] To {phone}: {message}")
         return True
 

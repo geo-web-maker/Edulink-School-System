@@ -19,7 +19,6 @@ from ..models import (
     ProjectPlanning,
     Student,
     SubjectAchievement,
-    TeacherSubjectAssignment,
     TemplateMapping,
 )
 from ..services.template_mapping import carry_forward_mapping, fingerprint_template, guess_mapping
@@ -90,27 +89,18 @@ class ComponentScoreIn(BaseModel):
 
 @router.post("/component-score")
 def set_component_score(
-    data: ComponentScoreIn, payload=Depends(require_role("admin", "teacher")), db: Session = Depends(get_session)
+    data: ComponentScoreIn, payload=Depends(require_role("admin")), db: Session = Depends(get_session)
 ):
     school_id = scoped_school_id(payload)
     model = COMPONENT_MODELS.get(data.component)
     if not model:
         raise HTTPException(status_code=400, detail=f"unknown component: {data.component}")
 
-    if payload.get("role") == "teacher":
-        # Same subject-scoping rule as submit-marks (routers/teacher.py):
-        # a teacher may only enter UNEB component scores for a (subject,
-        # class) pair they're actually assigned to.
-        student = db.get(Student, data.student_id)
-        if not student or student.school_id != school_id:
-            raise HTTPException(status_code=404)
-        assignments = db.exec(
-            select(TeacherSubjectAssignment).where(TeacherSubjectAssignment.teacher_id == int(payload["sub"]))
-        ).all()
-        if assignments and not any(
-            a.subject == data.subject and a.class_name == student.class_name for a in assignments
-        ):
-            raise HTTPException(status_code=403, detail="You are not assigned to this subject/class")
+    student = db.get(Student, data.student_id)
+    if not student or student.school_id != school_id:
+        raise HTTPException(status_code=404, detail="Student not found")
+    if not student.class_name.upper().startswith(("S3", "S4", "S6")):
+        raise HTTPException(status_code=400, detail="Only S3, S4 and S6 are UNEB candidate classes")
     existing = db.exec(
         select(model).where(
             model.school_id == school_id,

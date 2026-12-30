@@ -1,0 +1,32 @@
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Local databases and Python environments
+*.db
+*.sqlite
+*.sqlite3
+.venv/
+venv/
+
+# JavaScript build and dependency output
+node_modules/
+dist/
+.vite/
+playwright-report/
+test-results/
+coverage/
+
+# Python caches and test output
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+
+# Local reports and temporary output
+CHECK_REPORT.md
+smoke_report.json

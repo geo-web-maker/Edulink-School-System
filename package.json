@@ -1,0 +1,40 @@
+{
+  "name": "edulink-workspace",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build:parent": "npm run build --workspace=@edulink/parent",
+    "build:teacher": "npm run build --workspace=@edulink/teacher",
+    "build:admin": "npm run build --workspace=@edulink/admin",
+    "build:superadmin": "npm run build --workspace=@edulink/superadmin",
+    "test:ui": "node --test packages/ui/tests/*.test.js packages/api-client/tests/*.test.js packages/config/tests/*.test.js packages/sync/tests/*.test.js apps/teacher/tests/*.test.js",
+    "test:e2e": "playwright test",
+    "lint:apps": "eslint apps packages tests/e2e playwright.config.js --ext .js,.jsx --max-warnings=0",
+    "test:phase2": "node --test scripts/tests/*.test.mjs",
+    "assets:parent:android": "npm run assets:android --workspace=@edulink/parent"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@vitejs/plugin-react": "4.7.0",
+    "eslint": "10.13.0",
+    "vite": "5.4.21",
+    "vite-plugin-pwa": "0.20.5",
+    "@capacitor/cli": "7.6.11",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "dexie": "4.4.5",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.30.4",
+    "@capacitor/core": "7.6.11",
+    "qrcode": "1.5.4",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

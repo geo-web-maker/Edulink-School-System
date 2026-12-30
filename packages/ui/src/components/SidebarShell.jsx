@@ -1,15 +1,28 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import { useAuth } from "@edulink/auth/context"
 import { ThemeControl } from "../theme/ThemeProvider.jsx"
+import Icon, { hasIcon } from "./Icon.jsx"
 
-export default function SidebarShell({ items, title, children, banner, syncStatus = null }) {
+export default function SidebarShell({ items, title, children, banner, syncStatus = null, compactStatus = false }) {
+  const [online, setOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener("online", update)
+    window.addEventListener("offline", update)
+    return () => {
+      window.removeEventListener("online", update)
+      window.removeEventListener("offline", update)
+    }
+  }, [])
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [moreOpen, setMoreOpen] = useState(false)
   const mobileItems = items.length > 4 ? items.slice(0, 4) : items
   const moreItems = items.length > 4 ? items.slice(4) : []
+
+  const iconsOnly = items.every((item) => hasIcon(item.label))
 
   const signOut = () => {
     logout()
@@ -23,7 +36,7 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
         <nav className="shell__nav" aria-label="Main navigation">
           {items.map((item) => (
             <Link key={item.to} to={item.to} className={`shell__nav-link${location.pathname.startsWith(item.to) ? " shell__nav-link--active" : ""}`}>
-              {item.label}
+              <Icon name={item.label} />{item.label}
             </Link>
           ))}
         </nav>
@@ -33,20 +46,27 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
       <div className="shell__main">
         {banner && <div className="shell__banner">{banner}</div>}
         <header className="shell__topbar">
-          <input className="shell__search" placeholder="Search..." aria-label="Search" />
-          {syncStatus}
-          <ThemeControl />
-          <span className="shell__avatar" title={user?.name || user?.username || user?.phone}>
-            {(user?.name || user?.username || user?.phone || "?").slice(0, 1).toUpperCase()}
-          </span>
+          <div id="page-toolbar" className="shell__toolbar" />
+          {!compactStatus && syncStatus}
+          {!online && <span role="status" className="shell__offline">Offline</span>}
+          <details className="shell__account">
+            <summary className={`shell__avatar${online ? "" : " shell__avatar--offline"}`} aria-label={online ? "Account, online" : "Account, offline"}>
+              {(user?.name || user?.username || user?.phone || "?").slice(0, 1).toUpperCase()}
+            </summary>
+            <div className="shell__menu">
+              {compactStatus && syncStatus}
+              <ThemeControl />
+              <button type="button" className="shell__logout" onClick={signOut}>Log out</button>
+            </div>
+          </details>
         </header>
         <main className="shell__content">{children}</main>
       </div>
 
       <nav className="shell__bottom-tabs" aria-label="Mobile navigation">
         {mobileItems.map((item) => (
-          <Link key={item.to} to={item.to} className={`shell__bottom-tab${location.pathname.startsWith(item.to) ? " shell__bottom-tab--active" : ""}`}>
-            {item.label}
+          <Link key={item.to} to={item.to} aria-label={item.label} className={`shell__bottom-tab${location.pathname.startsWith(item.to) ? " shell__bottom-tab--active" : ""}`}>
+            {iconsOnly ? <Icon name={item.label} size={24} /> : item.label}
           </Link>
         ))}
         {moreItems.length > 0 && <button type="button" className="shell__bottom-tab shell__bottom-tab--button" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>More</button>}

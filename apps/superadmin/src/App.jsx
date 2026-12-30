@@ -16,7 +16,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<SuperadminLoginPage />} />
-      <Route path="/schools" element={<ProtectedRoute role="superadmin"><SidebarShell items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><SuperadminSchools /></SidebarShell></ProtectedRoute>} />
+      <Route path="/schools" element={<ProtectedRoute role="superadmin"><SidebarShell compactStatus items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><SuperadminSchools /></SidebarShell></ProtectedRoute>} />
       <Route path="/mobile-builds" element={<ProtectedRoute role="superadmin"><SidebarShell items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><SuperadminMobileBuilds /></SidebarShell></ProtectedRoute>} />
       <Route path="/subscriptions" element={<ProtectedRoute role="superadmin"><SidebarShell items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><PlatformWorkspace module="subscriptions" /></SidebarShell></ProtectedRoute>} />
       <Route path="/grading" element={<ProtectedRoute role="superadmin"><SidebarShell items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><PlatformWorkspace module="grading" /></SidebarShell></ProtectedRoute>} />

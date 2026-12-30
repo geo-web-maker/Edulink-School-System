@@ -249,3 +249,13 @@ button { touch-action: manipulation; }
 .api-workspace__result pre { max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 6px; padding: .85rem; color: var(--text); font: .82rem/1.5 ui-monospace, monospace; }
 .api-workspace__error { border: 1px solid var(--danger); border-radius: 8px; padding: .85rem; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); overflow-wrap: anywhere; }
 @media (max-width: 720px) { .api-workspace__tab { flex: 1 1 auto; text-align: left; } .api-workspace__actions { align-items: flex-start; flex-direction: column; } }
+
+/* App shell: page toolbar and account ring */
+.shell__nav-link { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
+.shell__toolbar { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.shell__account { position: relative; }
+.shell__account summary { list-style: none; cursor: pointer; margin: 4px; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px #16a34a; }
+.shell__account summary::-webkit-details-marker { display: none; }
+.shell__account summary.shell__avatar--offline { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px #dc2626; }
+.shell__menu { position: absolute; right: 0; top: calc(100% + .5rem); z-index: 40; min-width: 180px; display: flex; flex-direction: column; gap: .6rem; padding: .75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.shell__offline { font-size: .8rem; }

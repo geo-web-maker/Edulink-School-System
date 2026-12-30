@@ -6,3 +6,5 @@ export { BrandingProvider, useBranding } from "./branding.jsx"
 export { ThemeControl, ThemeProvider, useTheme } from "./theme/ThemeProvider.jsx"
 
 export { default as ApiWorkspace } from "./components/ApiWorkspace.jsx"
+export { default as PageToolbar } from "./components/PageToolbar.jsx"
+export { default as Icon } from "./components/Icon.jsx"

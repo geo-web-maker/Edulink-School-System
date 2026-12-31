@@ -1,40 +1,24 @@
-import { useEffect, useState } from "react"
-import { api } from "../../lib/api"
+import { useState } from "react"
+import { Badge, Card, DataList, Page, TERMS, useLoad } from "@edulink/ui"
+import { api } from "../../lib/api.js"
 import { useAuth } from "../../lib/auth"
+import { thisYear } from "../../lib/ui.js"
 
 export default function TeacherProfile() {
   const { user } = useAuth()
-  const [submissions, setSubmissions] = useState(null)
-
-  useEffect(() => {
-    api(`/api/teacher/submission-status?term=Term 1&year=${new Date().getFullYear()}`)
-      .then((d) => setSubmissions(d.submissions))
-      .catch(() => setSubmissions([]))
-  }, [])
-
+  const [term, setTerm] = useState("Term 1")
+  const submissions = useLoad(() => api(`/api/teacher/submission-status?term=${encodeURIComponent(term)}&year=${thisYear}`).then((d) => d.submissions), [term])
   return (
-    <div>
-      <h2 className="page-title">Profile</h2>
-      <div className="skeleton-card" style={{ background: "var(--surface)" }}>
-        <p><strong>{user?.name}</strong></p>
-        <p className="muted">{user?.subject}</p>
-        <p className="muted">{user?.phone}</p>
-      </div>
-
-      <h3 className="page-subtitle">This term's submissions</h3>
-      <table className="data-table">
-        <thead><tr><th>Class</th><th>Subject</th><th>Status</th></tr></thead>
-        <tbody>
-          {(submissions || []).map((s) => (
-            <tr key={s.id}>
-              <td>{s.class_name}</td>
-              <td>{s.subject}</td>
-              <td><span className={`badge badge--${s.status}`}>{s.status}</span></td>
-            </tr>
-          ))}
-          {submissions?.length === 0 && <tr><td colSpan={3} className="muted">No submissions this term.</td></tr>}
-        </tbody>
-      </table>
-    </div>
+    <Page title="Profile" filter={{ label: "Term", value: term, onChange: setTerm, options: TERMS.map((t) => ({ value: t, label: t })) }}>
+      <Card title={user?.name || "Teacher"}>
+        <span className="muted">{user?.subject}</span>
+        <span className="muted">{user?.phone}</span>
+      </Card>
+      <h2>Submissions, {term} {thisYear}</h2>
+      <DataList label="Submissions" rows={submissions.data} error={submissions.error} onRetry={submissions.reload} emptyTitle="No submissions this term" columns={[
+        { key: "class_name", label: "Class" }, { key: "subject", label: "Subject" },
+        { key: "status", label: "Status", render: (s) => <Badge tone={s.status}>{s.status}</Badge> },
+      ]} />
+    </Page>
   )
 }

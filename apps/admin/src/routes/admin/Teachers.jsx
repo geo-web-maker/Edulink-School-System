@@ -1,156 +1,95 @@
-import { useEffect, useState } from "react"
-import { api } from "../../lib/api"
-import { SkeletonList } from "../../components/Skeleton"
+import { useState } from "react"
+import { Badge, DataList, Form, FormPanel, Page, SidePanel, matchesSearch, useAction, useLoad } from "@edulink/ui"
+import { api } from "../../lib/api.js"
+import { phoneRule, send } from "../../lib/ui.js"
+import ImportPanel from "../../components/ImportPanel.jsx"
 
-function SubjectsEditor({ teacher, onClose }) {
+function SubjectsEditor({ teacher }) {
+  const data = useLoad(() => api(`/api/admin/teachers/${teacher.id}/subjects`), [teacher.id])
   const [rows, setRows] = useState(null)
-  const [error, setError] = useState("")
-
-  useEffect(() => {
-    api(`/api/admin/teachers/${teacher.id}/subjects`)
-      .then((d) => setRows(d.assignments.map((a) => ({ subject: a.subject, class_name: a.class_name }))))
-      .catch(() => setRows([]))
-  }, [teacher.id])
-
-  const addRow = () => setRows([...rows, { subject: "", class_name: "" }])
-  const updateRow = (i, field, value) => {
-    const next = [...rows]
-    next[i] = { ...next[i], [field]: value }
-    setRows(next)
-  }
-  const removeRow = (i) => setRows(rows.filter((_, idx) => idx !== i))
-
-  const save = async () => {
-    setError("")
-    try {
-      const clean = rows.filter((r) => r.subject && r.class_name)
-      await api(`/api/admin/teachers/${teacher.id}/subjects`, { method: "PUT", body: JSON.stringify(clean) })
-      onClose()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
+  const action = useAction()
+  const current = rows ?? data.data?.assignments?.map((a) => ({ subject: a.subject, class_name: a.class_name }))
+  if (!current) return <p className="muted">{data.error || "Loading subjects…"}</p>
+  const update = (i, key, value) => setRows(current.map((r, j) => (i === j ? { ...r, [key]: value } : r)))
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Subjects & classes — {teacher.name}</h3>
-        <p className="muted">
-          This controls which classes {teacher.name.split(" ")[0]} can submit marks/UNEB entries for.
-          Leave empty to allow submitting for any class under their display subject ({teacher.subject}).
-        </p>
-        {rows === null ? <SkeletonList /> : (
-          <>
-            {rows.map((r, i) => (
-              <div className="note-form__row" key={i}>
-                <input placeholder="Subject" value={r.subject} onChange={(e) => updateRow(i, "subject", e.target.value)} />
-                <input placeholder="Class (e.g. S4 Blue)" value={r.class_name} onChange={(e) => updateRow(i, "class_name", e.target.value)} />
-                <button type="button" className="btn btn--small btn--ghost" onClick={() => removeRow(i)}>Remove</button>
-              </div>
-            ))}
-            <button type="button" className="btn btn--small" onClick={addRow}>+ Add row</button>
-          </>
-        )}
-        {error && <p className="auth-error">{error}</p>}
-        <div className="modal__actions">
-          <button className="btn btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" onClick={save}>Save</button>
+    <div className="form">
+      <span className="muted">Leave empty to allow any class under the display subject.</span>
+      {current.map((r, i) => (
+        <div className="row" key={i}>
+          <input aria-label={`Subject ${i + 1}`} placeholder="Subject" value={r.subject} onChange={(e) => update(i, "subject", e.target.value)} />
+          <input aria-label={`Class ${i + 1}`} placeholder="Class" value={r.class_name} onChange={(e) => update(i, "class_name", e.target.value)} />
+          <button type="button" className="btn btn--small btn--ghost" onClick={() => setRows(current.filter((_, j) => j !== i))}>Remove</button>
         </div>
+      ))}
+      <div className="row">
+        <button type="button" className="btn btn--small btn--ghost" onClick={() => setRows([...current, { subject: "", class_name: "" }])}>Add class</button>
+        <button type="button" className="btn btn--small" disabled={action.busy} onClick={() => action.run(() => send(`/api/admin/teachers/${teacher.id}/subjects`, "PUT", current.filter((r) => r.subject && r.class_name)), "Subjects saved.")}>Save subjects</button>
       </div>
+      {action.notice}
     </div>
   )
 }
 
+function Manage({ teacher, onClose, onChanged }) {
+  const action = useAction()
+  const toggle = () => action.run(async () => {
+    await send(`/api/admin/teachers/${teacher.id}/${teacher.active ? "revoke" : "reactivate"}`)
+    onChanged()
+  }, teacher.active ? "Access revoked." : "Access restored.")
+  return (
+    <SidePanel title={teacher.name} onClose={onClose}>
+      <p className="muted">{teacher.subject} · {teacher.phone}</p>
+      {teacher.can_teach && <><h3>Subjects and classes</h3><SubjectsEditor teacher={teacher} /></>}
+      <h3>Class teacher</h3>
+      <Form submitLabel="Save class teacher" fields={[{ name: "class_name", label: "Class (empty to clear)" }]}
+        onSubmit={(v) => send(`/api/admin/teachers/${teacher.id}/class-teacher`, "PUT", { class_name: v.class_name.trim() || null })} onDone={onChanged} />
+      <h3>Access</h3>
+      <button type="button" className="btn btn--ghost" disabled={action.busy} onClick={toggle}>{teacher.active ? "Revoke access" : "Reactivate"}</button>
+      {action.notice}
+      {!teacher.is_owner && <>
+        <h3>Remove</h3>
+        <Form submitLabel="Remove teacher" danger fields={[
+          { name: "confirm_name", label: `Type "${teacher.name}" to confirm`, required: true },
+          { name: "reason", label: "Reason", type: "textarea", rows: 2, required: true },
+        ]} onSubmit={(v) => send(`/api/admin/teachers/${teacher.id}/remove`, "POST", v)} onDone={() => { onChanged(); onClose() }} />
+      </>}
+    </SidePanel>
+  )
+}
+
 export default function AdminTeachers() {
-  const [teachers, setTeachers] = useState(null)
-  const [form, setForm] = useState({ name: "", subject: "", phone: "", can_teach: true, is_admin: false })
-  const [formError, setFormError] = useState("")
-  const [lastCreated, setLastCreated] = useState(null)
-  const [editingSubjects, setEditingSubjects] = useState(null)
-
-  const load = () => {
-    setTeachers(null)
-    api("/api/admin/teachers").then((d) => setTeachers(d.teachers)).catch(() => setTeachers([]))
-  }
-  useEffect(load, [])
-
-  const handleAdd = async (e) => {
-    e.preventDefault()
-    setFormError("")
-    setLastCreated(null)
-    try {
-      const res = await api("/api/admin/teachers", { method: "POST", body: JSON.stringify(form) })
-      setForm({ name: "", subject: "", phone: "", can_teach: true, is_admin: false })
-      setLastCreated(res.teacher)
-      load()
-    } catch (err) {
-      setFormError(err.message)
-    }
-  }
-
-  const handleRevoke = async (id) => {
-    await api(`/api/admin/teachers/${id}/revoke`, { method: "POST" })
-    load()
-  }
-
-  const handleReactivate = async (id) => {
-    await api(`/api/admin/teachers/${id}/reactivate`, { method: "POST" })
-    load()
-  }
+  const teachers = useLoad(() => api("/api/admin/teachers").then((d) => d.teachers), [])
+  const [search, setSearch] = useState("")
+  const [status, setStatus] = useState("")
+  const [panel, setPanel] = useState(null)
+  const [message, setMessage] = useState("")
+  const rows = teachers.data?.filter((t) => (!status || (status === "active") === Boolean(t.active)) && matchesSearch(t, search, ["name", "subject", "phone"]))
+  const managed = teachers.data?.find((t) => t.id === panel?.id)
+  const close = () => setPanel(null)
 
   return (
-    <div>
-      <h2 className="page-title">Teachers</h2>
-
-      <form className="note-form__row" onSubmit={handleAdd}>
-        <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-        <input placeholder="Subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
-        <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
-        <label className="auth-field auth-field--inline"><input type="checkbox" checked={form.can_teach} onChange={(e) => setForm({ ...form, can_teach: e.target.checked })} /> Can teach</label>
-        <label className="auth-field auth-field--inline"><input type="checkbox" checked={form.is_admin} onChange={(e) => setForm({ ...form, is_admin: e.target.checked })} /> School admin</label>
-        <button className="btn">Add</button>
-      </form>
-      {formError && <p className="auth-error">{formError}</p>}
-      {lastCreated && (
-        <p className="muted">
-          {lastCreated.name} was created and sent a one-time temporary password by SMS.
-          They'll be asked to set a new password on first login.
-        </p>
-      )}
-
-      {teachers === null ? <SkeletonList /> : (
-        <table className="data-table">
-          <thead><tr><th>Name</th><th>Subject</th><th>Phone</th><th>Access</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            {teachers.map((t) => (
-              <tr key={t.id}>
-                <td>{t.name}</td><td>{t.subject}</td><td>{t.phone}</td><td><span className="badge">{[t.can_teach && "Teacher", t.is_admin && "Admin"].filter(Boolean).join(" + ") || "No app access"}</span></td>
-                <td>
-                  {t.active
-                    ? <span className="badge badge--approved">Active</span>
-                    : <span className="badge badge--danger">Revoked</span>}
-                  {t.must_change_password && <span className="badge" title="Hasn't set a real password yet"> Pending setup</span>}
-                </td>
-                <td>
-                  {t.can_teach && (
-                    <button className="btn btn--small btn--ghost" onClick={() => setEditingSubjects(t)}>Subjects</button>
-                  )}
-                  {t.active ? (
-                    <button className="btn btn--small btn--ghost" onClick={() => handleRevoke(t.id)}>Revoke</button>
-                  ) : (
-                    <button className="btn btn--small" onClick={() => handleReactivate(t.id)}>Reactivate</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-            {teachers.length === 0 && <tr><td colSpan={6} className="muted">No teachers yet.</td></tr>}
-          </tbody>
-        </table>
-      )}
-
-      {editingSubjects && (
-        <SubjectsEditor teacher={editingSubjects} onClose={() => { setEditingSubjects(null); load() }} />
-      )}
-    </div>
+    <Page title="Teachers" search={search} onSearch={setSearch} searchLabel="Search teachers"
+      filter={{ label: "Status", value: status, onChange: setStatus, options: [{ value: "", label: "All" }, { value: "active", label: "Active" }, { value: "revoked", label: "Revoked" }] }}
+      action={{ label: "Add teacher", onClick: () => setPanel({ type: "add" }) }}>
+      <div><button type="button" className="btn btn--small btn--ghost" onClick={() => setPanel({ type: "import" })}>Import list</button></div>
+      {message && <p className="notice" role="status">{message}</p>}
+      <DataList label="Teachers" rows={rows} error={teachers.error} onRetry={teachers.reload} emptyTitle="No teachers to show" columns={[
+        { key: "name", label: "Name" }, { key: "subject", label: "Subject" }, { key: "phone", label: "Phone" },
+        { key: "access", label: "Access", render: (t) => [t.can_teach && "Teacher", t.is_admin && "Admin"].filter(Boolean).join(" + ") || "No app access" },
+        { key: "active", label: "Status", render: (t) => <><Badge tone={t.active ? "approved" : "danger"}>{t.active ? "Active" : "Revoked"}</Badge>{t.must_change_password && <Badge> Pending setup</Badge>}</> },
+      ]} actions={(t) => <button type="button" className="btn btn--small btn--ghost" aria-label={`Manage ${t.name}`} onClick={() => setPanel({ type: "manage", id: t.id })}>Manage</button>} />
+      {panel?.type === "add" && <FormPanel title="Add teacher" submitLabel="Add teacher" onClose={close} fields={[
+        { name: "name", label: "Name", required: true },
+        { name: "subject", label: "Subject", required: true },
+        { name: "phone", label: "Phone", type: "tel", required: true, placeholder: "+2567XXXXXXXX" },
+        { name: "can_teach", label: "Can teach", type: "checkbox", value: true },
+        { name: "is_admin", label: "School admin", type: "checkbox" },
+      ]} onSubmit={(v) => { phoneRule(v.phone); return send("/api/admin/teachers", "POST", v) }}
+        onDone={(r) => { setMessage(`${r.teacher.name} was created and sent a temporary password by SMS.`); teachers.reload() }} />}
+      {panel?.type === "manage" && managed && <Manage teacher={managed} onClose={close} onChanged={teachers.reload} />}
+      {panel?.type === "import" && <ImportPanel title="Import teachers" path="/api/admin/teachers" columns={["name", "phone", "primary subject", "class name"]}
+        toRow={(r) => ({ name: r.name || "", phone: r.phone || "", primary_subject: r.primary_subject || r.subject || "", class_name: r.class_name || r.class || "" })}
+        onClose={close} onImported={(text) => { setMessage(text); teachers.reload() }} />}
+    </Page>
   )
 }

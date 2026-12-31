@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { Page } from "@edulink/ui"
 import { api } from "../../lib/api"
 import { queueWrite } from "../../lib/sync"
 import { SkeletonGrid } from "../../components/Skeleton"
@@ -169,8 +170,7 @@ export default function TeacherMarks() {
   const subjectChoices = [...new Set(assignments.filter((row) => row.class_name === className).map((row) => row.subject))]
 
   return (
-    <div>
-      <h2 className="page-title">Marks entry</h2>
+    <Page title="Marks entry">
       <div className="marks-toolbar" style={{ flexWrap: "wrap" }}>
         <label>Class: <select value={className} onChange={(event) => {
           const next = event.target.value; setClassName(next)
@@ -198,15 +198,15 @@ export default function TeacherMarks() {
       {sheet && sheet.status === "approved" && <p className="badge badge--approved">This submission has been approved and is read-only.</p>}
       {loading ? <SkeletonGrid rows={6} cols={Math.max(3, components.length + 1)} /> : sheet && (
         <div style={{ overflowX: "auto" }}>
-          <table className="data-table marks-grid">
+          <table className="data-table data-list marks-grid">
             <thead><tr><th>Student</th>{components.map((component) => <th key={component.name}>{component.name} (/{component.max_score})</th>)}<th>Status</th></tr></thead>
             <tbody>{students.map((student, index) => (
               <tr key={student.id}>
-                <td>{student.name}{student.index_number ? <div className="muted">{student.index_number}</div> : null}</td>
+                <td data-label="Student">{student.name}{student.index_number ? <div className="muted">{student.index_number}</div> : null}</td>
                 {components.map((component, componentIndex) => {
                   const key = `${student.id}:${component.name}`
                   const invalid = Boolean(validation[key])
-                  return <td key={component.name}>
+                  return <td key={component.name} data-label={`${component.name} (/${component.max_score})`}>
                     <input id={`mark-input-${index}-${componentIndex}`} className={invalid ? "mark-input mark-input--error" : "mark-input"}
                       aria-label={`${student.name} ${component.name}`} disabled={sheet.status === "approved"}
                       type="number" min="0" max={component.max_score} step="0.1" inputMode="decimal"
@@ -219,7 +219,7 @@ export default function TeacherMarks() {
                     {invalid && <span className="badge badge--danger">0–{component.max_score}</span>}
                   </td>
                 })}
-                <td>{dirty[student.id] ? <span className="pending-clock" title="Unsaved changes">●</span> : null}</td>
+                <td data-label="Status">{dirty[student.id] ? <span className="pending-clock" title="Unsaved changes">●</span> : null}</td>
               </tr>
             ))}{students.length === 0 && <tr><td colSpan={components.length + 2} className="muted">No active students in this class.</td></tr>}</tbody>
           </table>
@@ -245,6 +245,6 @@ export default function TeacherMarks() {
         <button className="btn" onClick={() => applyRows(preview)} style={{ marginTop: "0.75rem" }}>Apply ready rows to grid</button>
       </section>}
       {status && <p className="muted" role="status" style={{ marginTop: "0.75rem" }}>{status}</p>}
-    </div>
+    </Page>
   )
 }

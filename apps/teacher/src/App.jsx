@@ -9,7 +9,12 @@ import SyncStatus from "./components/SyncStatus.jsx"
 import TeacherMarks from "./routes/teacher/Marks.jsx"
 import TeacherNotes from "./routes/teacher/Notes.jsx"
 import TeacherProfile from "./routes/teacher/Profile.jsx"
-import TeacherModuleWorkspace from "./routes/teacher/ModuleWorkspace.jsx"
+import TeacherAttendance from "./routes/teacher/Attendance.jsx"
+import TeacherDiscipline from "./routes/teacher/Discipline.jsx"
+import TeacherTimetable from "./routes/teacher/Timetable.jsx"
+import TeacherMessages from "./routes/teacher/Messages.jsx"
+import TeacherAnalytics from "./routes/teacher/Analytics.jsx"
+import TeacherUNEB from "./routes/teacher/UNEB.jsx"
 
 const NAV = [
   { to: "/marks", label: "Marks" },
@@ -27,15 +32,15 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<StaffLoginPage role="teacher" />} />
-      <Route path="/marks" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherMarks /></SidebarShell></ProtectedRoute>} />
-      <Route path="/notes" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherNotes /></SidebarShell></ProtectedRoute>} />
-      <Route path="/profile" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherProfile /></SidebarShell></ProtectedRoute>} />
-      <Route path="/attendance" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="attendance" /></SidebarShell></ProtectedRoute>} />
-      <Route path="/discipline" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="discipline" /></SidebarShell></ProtectedRoute>} />
-      <Route path="/timetable" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="timetable" /></SidebarShell></ProtectedRoute>} />
-      <Route path="/messages" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="messages" /></SidebarShell></ProtectedRoute>} />
-      <Route path="/analytics" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="analytics" /></SidebarShell></ProtectedRoute>} />
-      <Route path="/uneb" element={<ProtectedRoute role="teacher"><SidebarShell items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherModuleWorkspace module="uneb" /></SidebarShell></ProtectedRoute>} />
+      <Route path="/marks" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherMarks /></SidebarShell></ProtectedRoute>} />
+      <Route path="/notes" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherNotes /></SidebarShell></ProtectedRoute>} />
+      <Route path="/profile" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherProfile /></SidebarShell></ProtectedRoute>} />
+      <Route path="/attendance" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherAttendance /></SidebarShell></ProtectedRoute>} />
+      <Route path="/discipline" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherDiscipline /></SidebarShell></ProtectedRoute>} />
+      <Route path="/timetable" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherTimetable /></SidebarShell></ProtectedRoute>} />
+      <Route path="/messages" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherMessages /></SidebarShell></ProtectedRoute>} />
+      <Route path="/analytics" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherAnalytics /></SidebarShell></ProtectedRoute>} />
+      <Route path="/uneb" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherUNEB /></SidebarShell></ProtectedRoute>} />
       <Route path="/" element={<Navigate to="/marks" replace />} />
       <Route path="*" element={<Navigate to="/marks" replace />} />
     </Routes>

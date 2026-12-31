@@ -1,92 +1,44 @@
-import { useEffect, useState } from "react"
-import { api } from "../../lib/api"
-import { SkeletonList } from "../../components/Skeleton"
+import { useState } from "react"
+import { Card, DataList, Form, Page, matchesSearch, useAction, useLoad } from "@edulink/ui"
+import { api } from "../../lib/api.js"
+import { send } from "../../lib/ui.js"
 
-// Guide S8: "Two-panel layouts: e.g. submission review puts the marks
-// table and the approve/query panel side by side, not sequential."
-export default function AdminSubmissions() {
-  const [submissions, setSubmissions] = useState(null)
-  const [selected, setSelected] = useState(null)
-  const [detail, setDetail] = useState(null)
-  const [queryMsg, setQueryMsg] = useState("")
-
-  const load = () => {
-    setSubmissions(null)
-    api("/api/admin/submissions?status=submitted").then((d) => setSubmissions(d.submissions)).catch(() => setSubmissions([]))
-  }
-  useEffect(load, [])
-
-  const openSubmission = (sub) => {
-    setSelected(sub)
-    setDetail(null)
-    api(`/api/admin/submissions/${sub.id}/marks`).then(setDetail).catch(() => {})
-  }
-
-  const approve = async () => {
-    await api(`/api/admin/submissions/${selected.id}/approve`, { method: "POST" })
-    setSelected(null); setDetail(null); load()
-  }
-
-  const query = async () => {
-    await api(`/api/admin/submissions/${selected.id}/query`, { method: "POST", body: JSON.stringify({ message: queryMsg }) })
-    setQueryMsg(""); setSelected(null); setDetail(null); load()
-  }
-
+function Review({ submission, onDone }) {
+  const detail = useLoad(() => api(`/api/admin/submissions/${submission.id}/marks`), [submission.id])
+  const action = useAction()
+  const bad = detail.data?.out_of_range?.length || 0
   return (
-    <div>
-      <h2 className="page-title">Submission review</h2>
-      <div className="review-panels">
-        <div className="review-panel">
-          {submissions === null ? <SkeletonList /> : (
-            <table className="data-table">
-              <thead><tr><th>Class</th><th>Subject</th><th>Term</th></tr></thead>
-              <tbody>
-                {submissions.map((s) => (
-                  <tr key={s.id} onClick={() => openSubmission(s)} className={selected?.id === s.id ? "row--selected" : ""} style={{ cursor: "pointer" }}>
-                    <td>{s.class_name}</td><td>{s.subject}</td><td>{s.term} {s.year}</td>
-                  </tr>
-                ))}
-                {submissions.length === 0 && <tr><td colSpan={3} className="muted">Nothing awaiting review.</td></tr>}
-              </tbody>
-            </table>
-          )}
-        </div>
+    <Card title={`${submission.class_name} · ${submission.subject}`}>
+      {bad > 0 && <p className="auth-error">{bad} mark(s) out of range. Send a query instead of approving.</p>}
+      <DataList label="Marks" rows={detail.data?.marks} error={detail.error} onRetry={detail.reload} columns={[
+        { key: "student_id", label: "Student", render: (m) => m.student_name || `Student ${m.student_id}` },
+        { key: "mark", label: "Mark", render: (m) => <span className={m.mark < 0 || m.mark > m.out_of ? "mark-input--error" : undefined}>{m.mark}/{m.out_of}</span> },
+      ]} />
+      <button type="button" className="btn" disabled={!detail.data || bad > 0 || action.busy}
+        onClick={() => action.run(async () => { await send(`/api/admin/submissions/${submission.id}/approve`); onDone("Submission approved.") })}>Approve</button>
+      {action.notice}
+      <Form submitLabel="Send query" fields={[{ name: "message", label: "Query to the teacher", type: "textarea", rows: 2, required: true }]}
+        onSubmit={(v) => send(`/api/admin/submissions/${submission.id}/query`, "POST", v)} onDone={() => onDone("Query sent.")} />
+    </Card>
+  )
+}
 
-        <div className="review-panel review-panel--detail">
-          {!selected && <p className="muted">Select a submission to review its marks.</p>}
-          {selected && !detail && <SkeletonList rows={3} />}
-          {detail && (
-            <>
-              <h3 className="page-subtitle">{selected.class_name} - {selected.subject}</h3>
-              {detail.out_of_range.length > 0 && (
-                <p className="badge badge--danger">{detail.out_of_range.length} mark(s) out of range - flagged again here as a second gate</p>
-              )}
-              <table className="data-table">
-                <thead><tr><th>Student ID</th><th>Mark</th></tr></thead>
-                <tbody>
-                  {detail.marks.map((m) => {
-                    const bad = m.mark < 0 || m.mark > m.out_of
-                    return (
-                      <tr key={m.id}>
-                        <td>{m.student_id}</td>
-                        <td className={bad ? "mark-input--error" : ""}>{m.mark}/{m.out_of}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-
-              <div className="review-actions">
-                <button className="btn" onClick={approve} disabled={detail.out_of_range.length > 0}>Approve</button>
-                <div className="review-actions__query">
-                  <input placeholder="Query message" value={queryMsg} onChange={(e) => setQueryMsg(e.target.value)} />
-                  <button className="btn btn--ghost" onClick={query} disabled={!queryMsg}>Send query</button>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
+export default function AdminSubmissions() {
+  const list = useLoad(() => api("/api/admin/submissions?status=submitted").then((d) => d.submissions), [])
+  const [search, setSearch] = useState("")
+  const [id, setId] = useState(null)
+  const [message, setMessage] = useState("")
+  const rows = list.data?.filter((s) => matchesSearch(s, search, ["class_name", "subject"]))
+  const selected = list.data?.find((s) => s.id === id)
+  return (
+    <Page title="Submission review" search={search} onSearch={setSearch} searchLabel="Search class or subject">
+      {message && <p className="notice" role="status">{message}</p>}
+      <div className={selected ? "split" : undefined}>
+        <DataList label="Submissions" rows={rows} error={list.error} onRetry={list.reload} selectedKey={id} emptyTitle="Nothing awaiting review" columns={[
+          { key: "class_name", label: "Class" }, { key: "subject", label: "Subject" }, { key: "term", label: "Term", render: (s) => `${s.term} ${s.year}` },
+        ]} actions={(s) => <button type="button" className="btn btn--small btn--ghost" aria-label={`Review ${s.class_name} ${s.subject}`} onClick={() => { setMessage(""); setId(s.id) }}>Review</button>} />
+        {selected && <Review key={selected.id} submission={selected} onDone={(text) => { setMessage(text); setId(null); list.reload() }} />}
       </div>
-    </div>
+    </Page>
   )
 }

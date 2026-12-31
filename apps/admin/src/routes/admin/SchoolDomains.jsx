@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Page } from "@edulink/ui"
 import { api } from "../../lib/api"
 
 export default function SchoolDomains() {
@@ -46,23 +47,21 @@ export default function SchoolDomains() {
   const fallback = data?.fallback_domains || data?.domains
 
   return (
-    <section>
-      <h2 className="page-title">School domains</h2>
-      <p className="muted">Use the EduLink-managed fallback domains or connect a domain owned by the school. The API host determines the tenant; a login form cannot switch schools.</p>
-      <form className="note-form__row" onSubmit={submit}>
+    <Page title="School domains" subtitle="Use the EduLink-managed fallback domains or connect a domain owned by the school. The API host determines the tenant; a login form cannot switch schools.">
+      <form className="row" onSubmit={submit}>
         <input aria-label="School root domain" placeholder="school.example.org (leave blank for EduLink domain)" value={domain} onChange={(event) => setDomain(event.target.value)} />
         <button className="btn" disabled={busy}>{busy ? "Saving…" : "Save domain"}</button>
       </form>
       {message && <p className="muted" role="status">{message}</p>}
       {fallback && (
-        <article className="skeleton-card" style={{ background: "var(--surface)", marginTop: "1rem" }}>
+        <article className="card">
           <strong>EduLink-managed domains</strong>
           {Object.entries(fallback).map(([kind, value]) => <p key={kind}><span className="muted">{kind}: </span><code>{value}</code></p>)}
           <p className="muted">These are the fallback hostnames. Your organisation does not need to manage DNS for them.</p>
         </article>
       )}
       {records && (
-        <article className="skeleton-card" style={{ background: "var(--surface)", marginTop: "1rem" }}>
+        <article className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
             <strong>DNS verification</strong><span className="muted">{data.status}</span>
           </div>
@@ -73,6 +72,6 @@ export default function SchoolDomains() {
           <button className="btn btn--small" disabled={busy} onClick={verify}>Verify DNS records</button>
         </article>
       )}
-    </section>
+    </Page>
   )
 }

@@ -15,7 +15,16 @@ import AdminSubmissions from "./routes/admin/Submissions.jsx"
 import AdminSettings from "./routes/admin/Settings.jsx"
 import MobileApps from "./routes/admin/MobileApps.jsx"
 import SchoolDomains from "./routes/admin/SchoolDomains.jsx"
-import AdminModuleWorkspace from "./routes/admin/ModuleWorkspace.jsx"
+import Fees from "./routes/admin/Fees.jsx"
+import Attendance from "./routes/admin/Attendance.jsx"
+import Timetable from "./routes/admin/Timetable.jsx"
+import Discipline from "./routes/admin/Discipline.jsx"
+import Communications from "./routes/admin/Communications.jsx"
+import Analytics from "./routes/admin/Analytics.jsx"
+import StaffAccess from "./routes/admin/StaffAccess.jsx"
+import Subscription from "./routes/admin/Subscription.jsx"
+import GradingProfile from "./routes/admin/GradingProfile.jsx"
+import AdminUNEB from "./routes/admin/UNEB.jsx"
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard", page: "dashboard" },
@@ -35,8 +44,6 @@ const NAV = [
   { to: "/staff-access", label: "Staff access", page: "staff" },
   { to: "/subscription", label: "Subscription", ownerOnly: true },
   { to: "/grading-profile", label: "Grading profile", page: "settings" },
-  { to: "/student-tools", label: "Student tools", page: "students" },
-  { to: "/teacher-tools", label: "Teacher tools", page: "teachers" },
 ]
 
 function AdminShell({ children }) {
@@ -59,7 +66,7 @@ function AdminShell({ children }) {
     if (item.feature && features[item.feature] === false) return false
     return true
   })
-  return <ProtectedRoute role="admin"><SidebarShell items={items} title="EduLink Admin" syncStatus={<SyncStatus />}>{children}</SidebarShell></ProtectedRoute>
+  return <ProtectedRoute role="admin"><SidebarShell compactStatus items={items} title="EduLink Admin" syncStatus={<SyncStatus />}>{children}</SidebarShell></ProtectedRoute>
 }
 
 function AppRoutes() {
@@ -74,18 +81,18 @@ function AppRoutes() {
       <Route path="/settings" element={<AdminShell><AdminSettings /></AdminShell>} />
       <Route path="/mobile-apps" element={<AdminShell><MobileApps /></AdminShell>} />
       <Route path="/domains" element={<AdminShell><SchoolDomains /></AdminShell>} />
-      <Route path="/fees" element={<AdminShell><AdminModuleWorkspace module="fees" /></AdminShell>} />
-      <Route path="/attendance" element={<AdminShell><AdminModuleWorkspace module="attendance" /></AdminShell>} />
-      <Route path="/timetable" element={<AdminShell><AdminModuleWorkspace module="timetable" /></AdminShell>} />
-      <Route path="/discipline" element={<AdminShell><AdminModuleWorkspace module="discipline" /></AdminShell>} />
-      <Route path="/communications" element={<AdminShell><AdminModuleWorkspace module="communications" /></AdminShell>} />
-      <Route path="/analytics" element={<AdminShell><AdminModuleWorkspace module="analytics" /></AdminShell>} />
-      <Route path="/uneb" element={<AdminShell><AdminModuleWorkspace module="uneb" /></AdminShell>} />
-      <Route path="/staff-access" element={<AdminShell><AdminModuleWorkspace module="staff" /></AdminShell>} />
-      <Route path="/subscription" element={<AdminShell><AdminModuleWorkspace module="subscription" /></AdminShell>} />
-      <Route path="/grading-profile" element={<AdminShell><AdminModuleWorkspace module="grading" /></AdminShell>} />
-      <Route path="/student-tools" element={<AdminShell><AdminModuleWorkspace module="students" /></AdminShell>} />
-      <Route path="/teacher-tools" element={<AdminShell><AdminModuleWorkspace module="teachers" /></AdminShell>} />
+      <Route path="/fees" element={<AdminShell><Fees /></AdminShell>} />
+      <Route path="/attendance" element={<AdminShell><Attendance /></AdminShell>} />
+      <Route path="/timetable" element={<AdminShell><Timetable /></AdminShell>} />
+      <Route path="/discipline" element={<AdminShell><Discipline /></AdminShell>} />
+      <Route path="/communications" element={<AdminShell><Communications /></AdminShell>} />
+      <Route path="/analytics" element={<AdminShell><Analytics /></AdminShell>} />
+      <Route path="/uneb" element={<AdminShell><AdminUNEB /></AdminShell>} />
+      <Route path="/staff-access" element={<AdminShell><StaffAccess /></AdminShell>} />
+      <Route path="/subscription" element={<AdminShell><Subscription /></AdminShell>} />
+      <Route path="/grading-profile" element={<AdminShell><GradingProfile /></AdminShell>} />
+      <Route path="/student-tools" element={<Navigate to="/students" replace />} />
+      <Route path="/teacher-tools" element={<Navigate to="/teachers" replace />} />
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

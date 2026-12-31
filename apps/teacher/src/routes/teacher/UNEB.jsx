@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { Page } from "@edulink/ui"
 import { api } from "../../lib/api.js"
 
 const components = [
@@ -71,9 +72,7 @@ export default function TeacherUNEB() {
   const choices = subjects.filter((item) => item.class_name === scope.class_name)
   const classes = [...new Set(subjects.map((item) => item.class_name))]
 
-  return <div>
-    <h2 className="page-title">UNEB candidate scores</h2>
-    <p className="muted">Enter the four required components for your assigned S3, S4 or S6 candidates. Readiness is informational and does not block entering a score.</p>
+  return <Page title="UNEB candidate scores" subtitle="Enter the four required components for your assigned S3, S4 or S6 candidates. Readiness is informational and does not block entering a score.">
     <div className="marks-toolbar" style={{ flexWrap: "wrap" }}>
       <label>Class <select value={scope.class_name} onChange={(event) => {
         const class_name = event.target.value
@@ -92,15 +91,15 @@ export default function TeacherUNEB() {
       </div>
     </div>}
     {loading ? <p className="muted">Loading candidates…</p> : <div style={{ overflowX: "auto" }}>
-      <table className="data-table"><thead><tr><th>Student</th><th>Index</th>{components.map(([key, label]) => <th key={key}>{label}</th>)}<th>Missing</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.student_id}><td>{row.student}</td><td>{row.index_number || "—"}</td>
-          {components.map(([key, label]) => <td key={key}><input aria-label={`${row.student} ${label}`} type="number" min="0" step="0.1" value={row[key] ?? ""}
+      <table className="data-table data-list"><thead><tr><th>Student</th><th>Index</th>{components.map(([key, label]) => <th key={key}>{label}</th>)}<th>Missing</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.student_id}><td data-label="Student">{row.student}</td><td data-label="Index">{row.index_number || "—"}</td>
+          {components.map(([key, label]) => <td key={key} data-label={label}><input aria-label={`${row.student} ${label}`} type="number" min="0" step="0.1" value={row[key] ?? ""}
             onChange={(event) => setScore(row.student_id, key, event.target.value)} style={{ width: 88 }} /></td>)}
-          <td>{row.missing?.length ? row.missing.join(", ") : "Complete"}</td></tr>)}
+          <td data-label="Missing">{row.missing?.length ? row.missing.join(", ") : "Complete"}</td></tr>)}
           {rows.length === 0 && <tr><td colSpan={7} className="muted">No candidate subjects have been assigned to students for this class and year.</td></tr>}
         </tbody>
       </table></div>}
     <div className="marks-toolbar" style={{ marginTop: "1rem" }}><button className="btn" onClick={() => void save()} disabled={saving || !Object.keys(dirty).length}>Save scores</button></div>
     {status && <p role="status" className="muted">{status}</p>}
-  </div>
+  </Page>
 }

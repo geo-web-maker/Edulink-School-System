@@ -15,6 +15,13 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
       window.removeEventListener("offline", update)
     }
   }, [])
+  const [syncing, setSyncing] = useState(false)
+  useEffect(() => {
+    const update = (event) => setSyncing(event.detail === "syncing" || event.detail === "pending")
+    window.addEventListener("edulink:sync-status", update)
+    return () => window.removeEventListener("edulink:sync-status", update)
+  }, [])
+  const connection = !online ? "offline" : syncing ? "syncing" : "online"
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -50,7 +57,7 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
           {!compactStatus && syncStatus}
           {!online && <span role="status" className="shell__offline">Offline</span>}
           <details className="shell__account">
-            <summary className={`shell__avatar${online ? "" : " shell__avatar--offline"}`} aria-label={online ? "Account, online" : "Account, offline"}>
+            <summary className={`shell__avatar shell__avatar--${connection}`} aria-label={`Account, ${connection}`}>
               {(user?.name || user?.username || user?.phone || "?").slice(0, 1).toUpperCase()}
             </summary>
             <div className="shell__menu">
@@ -69,7 +76,7 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
             {iconsOnly ? <Icon name={item.label} size={24} /> : item.label}
           </Link>
         ))}
-        {moreItems.length > 0 && <button type="button" className="shell__bottom-tab shell__bottom-tab--button" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)}>More</button>}
+        {moreItems.length > 0 && <button type="button" className="shell__bottom-tab shell__bottom-tab--button" aria-expanded={moreOpen} aria-label="More" onClick={() => setMoreOpen((open) => !open)}>{iconsOnly ? <Icon name="More" size={24} /> : "More"}</button>}
       </nav>
 
       {moreOpen && moreItems.length > 0 && (
@@ -77,7 +84,7 @@ export default function SidebarShell({ items, title, children, banner, syncStatu
           <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" onClick={(event) => event.stopPropagation()}>
             <div className="mobile-more-sheet__header"><h2 id="mobile-more-title">More pages</h2><button type="button" className="btn btn--ghost" onClick={() => setMoreOpen(false)}>Close</button></div>
             {moreItems.map((item) => (
-              <Link key={item.to} to={item.to} className="mobile-more-sheet__link" onClick={() => setMoreOpen(false)}>{item.label}</Link>
+              <Link key={item.to} to={item.to} className="mobile-more-sheet__link" onClick={() => setMoreOpen(false)}><Icon name={item.label} />{item.label}</Link>
             ))}
             <button type="button" className="mobile-more-sheet__logout" onClick={signOut}>Log out</button>
           </section>

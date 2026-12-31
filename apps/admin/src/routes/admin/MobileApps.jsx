@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import QRCode from "qrcode"
+import { EmptyState, Loading, Page, formatBytes } from "@edulink/ui"
 import { api } from "../../lib/api"
-
-function formatBytes(value) {
-  if (!Number.isFinite(Number(value))) return "—"
-  const bytes = Number(value)
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 export default function MobileApps() {
   const [items, setItems] = useState(null)
@@ -53,17 +46,15 @@ export default function MobileApps() {
   }
 
   return (
-    <section>
-      <h2 className="page-title">Mobile apps</h2>
-      <p className="muted">Build and download the Android Parent app for this school. The signing certificate is unique to your school.</p>
-      <button className="btn" disabled={busy} onClick={requestBuild}>{busy ? "Requesting…" : "Build parent Android app"}</button>
-      <button className="btn btn--ghost" style={{ marginLeft: ".5rem" }} onClick={() => void refresh()}>Refresh status</button>
+    <Page title="Mobile apps" subtitle="Build and download the Android Parent app for this school. The signing certificate is unique to your school."
+      action={{ label: busy ? "Requesting…" : "Build parent Android app", disabled: busy, onClick: requestBuild }}>
+      <div><button type="button" className="btn btn--small btn--ghost" onClick={() => void refresh()}>Refresh status</button></div>
       {message && <p className="muted" role="status">{message}</p>}
-      <h3 className="page-subtitle" style={{ marginTop: "1.5rem" }}>Build history</h3>
-      {items === null ? <p className="muted">Loading builds…</p> : items.length === 0 ? <p className="muted">No mobile builds requested yet.</p> : (
+      <h2>Build history</h2>
+      {items === null ? <Loading /> : items.length === 0 ? <EmptyState title="No mobile builds requested yet" /> : (
         <div className="card-grid">
           {items.map((build) => (
-            <article className="skeleton-card" key={build.id} style={{ background: "var(--surface)" }}>
+            <article className="card" key={build.id}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
                 <strong>Parent · {build.version}</strong>
                 <span className="muted" aria-label={`Build status ${build.status}`}>{build.status}</span>
@@ -84,6 +75,6 @@ export default function MobileApps() {
           ))}
         </div>
       )}
-    </section>
+    </Page>
   )
 }

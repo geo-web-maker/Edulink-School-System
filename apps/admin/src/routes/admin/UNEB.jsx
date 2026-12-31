@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { DataList, Page } from "@edulink/ui"
 import { api } from "../../lib/api.js"
 
 const yearNow = new Date().getFullYear()
@@ -97,9 +98,7 @@ export default function AdminUNEB() {
     finally { setBusy(false) }
   }
 
-  return <div>
-    <h2 className="page-title">UNEB readiness and candidate setup</h2>
-    <p className="muted">Candidate entry is limited to S3, S4 and S6. The platform does not invent UNEB workbook layouts; official export stays disabled until EduLink receives and validates the real workbook template.</p>
+  return <Page title="UNEB readiness and candidate setup" subtitle="Candidate entry is limited to S3, S4 and S6. The platform does not invent UNEB workbook layouts; official export stays disabled until EduLink receives and validates the real workbook template.">
     <div className="marks-toolbar" style={{ flexWrap: "wrap" }}>
       <label>Candidate class <select value={className} onChange={(event) => setClassName(event.target.value)}>{["S3", "S4", "S6"].map((item) => <option key={item}>{item}</option>)}</select></label>
       <label>Term <select value={term} onChange={(event) => setTerm(event.target.value)}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label>
@@ -115,15 +114,13 @@ export default function AdminUNEB() {
       {readiness.missing_index?.length > 0 && <p className="badge badge--danger">{readiness.missing_index.length} student(s) need a UNEB index number.</p>}
     </section>}
     <h3>Candidate subject assignments</h3>
-    {busy && !students.length ? <p className="muted">Loading…</p> : <div style={{ overflowX: "auto" }}><table className="data-table">
-      <thead><tr><th>Student</th><th>Index number</th><th>Subjects (comma separated)</th><th>Status</th></tr></thead>
-      <tbody>{students.map((student) => <tr key={student.student_id}>
-        <td>{student.name}</td><td>{student.index_number || "Missing"}</td>
-        <td><input aria-label={`${student.name} subjects`} value={subjects[student.student_id] || ""} disabled={student.blocked}
-          onChange={(event) => setSubjects((old) => ({ ...old, [student.student_id]: event.target.value }))} /></td>
-        <td>{student.blocked ? <span className="badge badge--danger">Index required</span> : <span className="badge">Eligible</span>}</td>
-      </tr>)}{students.length === 0 && <tr><td colSpan={4} className="muted">No active students in this candidate class.</td></tr>}</tbody>
-    </table></div>}
+    <DataList label="Candidate subjects" rows={busy && !students.length ? null : students} rowKey={(s) => s.student_id} emptyTitle="No active students in this candidate class" columns={[
+      { key: "name", label: "Student" },
+      { key: "index_number", label: "Index number", render: (s) => s.index_number || "Missing" },
+      { key: "subjects", label: "Subjects (separate with commas)", render: (student) => <input aria-label={`${student.name} subjects`} value={subjects[student.student_id] || ""} disabled={student.blocked}
+        onChange={(event) => setSubjects((old) => ({ ...old, [student.student_id]: event.target.value }))} /> },
+      { key: "status", label: "Status", render: (s) => s.blocked ? <span className="badge badge--danger">Index required</span> : <span className="badge">Eligible</span> },
+    ]} />
     <button className="btn" onClick={() => void saveCandidates()} disabled={busy || !students.length}>Save candidate subjects</button>
     {readiness?.blockers?.length > 0 && <section className="note-card" style={{ marginTop: "1rem" }}><h3>Readiness blockers</h3>
       <ul>{readiness.blockers.map((item) => <li key={`${item.student_id}:${item.subject}`}>{item.student} · {item.subject}: {item.missing.join(", ")}</li>)}</ul></section>}
@@ -134,12 +131,12 @@ export default function AdminUNEB() {
       <input ref={fileRef} type="file" accept=".xlsx,.xls" onChange={(event) => { void identifyTemplate(event.target.files?.[0]); event.target.value = "" }} />
       {template && <>
         <p><strong>{templateName}</strong> · Fingerprint <code>{template.fingerprint}</code></p>
-        <table className="data-table"><thead><tr><th>Workbook header</th><th>Suggested field</th><th>Confidence</th><th>Review</th></tr></thead>
+        <table className="data-table data-list"><thead><tr><th>Workbook header</th><th>Suggested field</th><th>Confidence</th><th>Review</th></tr></thead>
           <tbody>{Object.entries(template.suggestions || {}).map(([header, detail]) => <tr key={header}>
-            <td>{header}</td><td><select value={mapping[header] || ""} onChange={(event) => setMapping((old) => ({ ...old, [header]: event.target.value }))}>
+            <td data-label="Header">{header}</td><td data-label="Field"><select aria-label={`Field for ${header}`} value={mapping[header] || ""} onChange={(event) => setMapping((old) => ({ ...old, [header]: event.target.value }))}>
               <option value="">Unmapped</option>{fields.map((field) => <option key={field}>{field}</option>)}</select></td>
-            <td>{Math.round((detail.confidence || 0) * 100)}%</td>
-            <td>{detail.needs_review || (detail.confidence || 0) < 0.72 ? <span className="badge badge--danger">Confirm manually</span> : <span className="badge">Suggested</span>}</td>
+            <td data-label="Confidence">{Math.round((detail.confidence || 0) * 100)}%</td>
+            <td data-label="Review">{detail.needs_review || (detail.confidence || 0) < 0.72 ? <span className="badge badge--danger">Confirm manually</span> : <span className="badge">Suggested</span>}</td>
           </tr>)}</tbody></table>
         <button className="btn" onClick={() => void confirmMapping()} disabled={busy || template.known || template.confirmed}>Confirm mapping</button>
       </>}
@@ -151,5 +148,5 @@ export default function AdminUNEB() {
       <button className="btn" disabled title="Official workbook template has not been supplied">Export UNEB workbook</button>
     </section>
     {status && <p role="status" className="muted" style={{ marginTop: "1rem" }}>{status}</p>}
-  </div>
+  </Page>
 }

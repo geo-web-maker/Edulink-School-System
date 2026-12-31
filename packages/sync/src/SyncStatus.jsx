@@ -21,6 +21,11 @@ export function SyncStatus({ onSyncStatusChange, pendingCount }) {
     }
   }, [onSyncStatusChange, pendingCount])
 
+  useEffect(() => {
+    // The app shell shows this as the ring on the account button.
+    window.dispatchEvent(new CustomEvent("edulink:sync-status", { detail: status }))
+  }, [status])
+
   const labels = { synced: "Synced", pending: `${pending} pending`, syncing: "Syncing...", offline: "Offline", conflict: "Needs review" }
   const dotColor = status === "synced" ? "var(--accent-2)" : status === "conflict" ? "var(--danger)" : "#eab308"
   return (

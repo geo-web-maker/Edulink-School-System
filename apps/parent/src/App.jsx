@@ -10,7 +10,7 @@ import SyncStatus from "./components/SyncStatus.jsx"
 import ParentHome from "./routes/parent/Home.jsx"
 import ParentResults from "./routes/parent/Results.jsx"
 import ParentFees from "./routes/parent/Fees.jsx"
-import ParentModuleWorkspace from "./routes/parent/ModuleWorkspace.jsx"
+import ParentMessages from "./routes/parent/Messages.jsx"
 
 const NAV = [{ to: "/home", label: "Home" }, { to: "/messages", label: "Messages" }]
 
@@ -21,7 +21,7 @@ function AppRoutes() {
       <Route path="/home" element={<ProtectedRoute role="parent"><TopNavShell items={NAV} title="EduLink Parent" syncStatus={<SyncStatus />}><ParentHome /></TopNavShell></ProtectedRoute>} />
       <Route path="/results/:studentId" element={<ProtectedRoute role="parent"><TopNavShell items={NAV} title="EduLink Parent" syncStatus={<SyncStatus />}><ParentResults /></TopNavShell></ProtectedRoute>} />
       <Route path="/fees/:studentId" element={<ProtectedRoute role="parent"><TopNavShell items={NAV} title="EduLink Parent" syncStatus={<SyncStatus />}><ParentFees /></TopNavShell></ProtectedRoute>} />
-      <Route path="/messages" element={<ProtectedRoute role="parent"><TopNavShell items={NAV} title="EduLink Parent" syncStatus={<SyncStatus />}><ParentModuleWorkspace module="messages" /></TopNavShell></ProtectedRoute>} />
+      <Route path="/messages" element={<ProtectedRoute role="parent"><TopNavShell items={NAV} title="EduLink Parent" syncStatus={<SyncStatus />}><ParentMessages /></TopNavShell></ProtectedRoute>} />
       <Route path="/" element={<Navigate to="/home" replace />} />
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>

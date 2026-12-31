@@ -1,78 +1,35 @@
-import { useEffect, useState } from "react"
-import { api } from "../../lib/api"
-import { SkeletonList } from "../../components/Skeleton"
+import { useState } from "react"
+import { Badge, DataList, FormPanel, Page, SidePanel, matchesSearch, useLoad } from "@edulink/ui"
+import { api } from "../../lib/api.js"
+
+const create = (values) => {
+  const body = new FormData()
+  Object.entries(values).forEach(([key, value]) => body.append(key, value))
+  return api("/api/teacher/notes", { method: "POST", body })
+}
 
 export default function TeacherNotes() {
-  const [notes, setNotes] = useState(null)
   const [filter, setFilter] = useState("all")
-  const [form, setForm] = useState({ title: "", content: "", subject: "", class_name: "", share_level: "private" })
-  const [saving, setSaving] = useState(false)
-
-  const load = () => {
-    setNotes(null)
-    api(`/api/teacher/notes?share_level=${filter}`).then((d) => setNotes(d.notes)).catch(() => setNotes([]))
-  }
-
-  useEffect(load, [filter])
-
-  const handleCreate = async (e) => {
-    e.preventDefault()
-    setSaving(true)
-    const fd = new FormData()
-    Object.entries(form).forEach(([k, v]) => fd.append(k, v))
-    try {
-      await api("/api/teacher/notes", { method: "POST", body: fd })
-      setForm({ title: "", content: "", subject: "", class_name: "", share_level: "private" })
-      load()
-    } finally {
-      setSaving(false)
-    }
-  }
-
+  const [search, setSearch] = useState("")
+  const [panel, setPanel] = useState(null)
+  const notes = useLoad(() => api(`/api/teacher/notes?share_level=${filter}`).then((d) => d.notes), [filter])
+  const open = notes.data?.find((n) => n.id === panel)
   return (
-    <div>
-      <h2 className="page-title">Notes</h2>
-
-      <form className="note-form" onSubmit={handleCreate}>
-        <input placeholder="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-        <div className="note-form__row">
-          <input placeholder="Subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} required />
-          <input placeholder="Class" value={form.class_name} onChange={(e) => setForm({ ...form, class_name: e.target.value })} required />
-          <select value={form.share_level} onChange={(e) => setForm({ ...form, share_level: e.target.value })}>
-            <option value="private">Private</option>
-            <option value="school">School</option>
-          </select>
-        </div>
-        <textarea placeholder="Content" rows={3} value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} required />
-        <button className="btn" disabled={saving}>{saving ? "Saving..." : "Add note"}</button>
-      </form>
-
-      <div className="marks-toolbar">
-        <label>
-          Show:
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="all">All</option>
-            <option value="mine">Mine</option>
-            <option value="school">School</option>
-          </select>
-        </label>
-      </div>
-
-      {notes === null ? <SkeletonList /> : (
-        <div className="note-list">
-          {notes.map((n) => (
-            <div className="note-card" key={n.id}>
-              <div className="note-card__header">
-                <h3>{n.title}</h3>
-                <span className="badge">{n.share_level}</span>
-              </div>
-              <p className="muted">{n.subject} - {n.class_name} - {n.teacher_name}</p>
-              <p>{n.content}</p>
-            </div>
-          ))}
-          {notes.length === 0 && <p className="muted">No notes yet.</p>}
-        </div>
-      )}
-    </div>
+    <Page title="Notes" search={search} onSearch={setSearch} searchLabel="Search notes"
+      filter={{ label: "Show", value: filter, onChange: setFilter, options: [{ value: "all", label: "All" }, { value: "mine", label: "Mine" }, { value: "school", label: "School" }] }}
+      action={{ label: "Add note", onClick: () => setPanel("new") }}>
+      <DataList label="Notes" rows={notes.data?.filter((n) => matchesSearch(n, search, ["title", "subject", "class_name", "content"]))} error={notes.error} onRetry={notes.reload} emptyTitle="No notes yet" columns={[
+        { key: "title", label: "Title" }, { key: "subject", label: "Subject" }, { key: "class_name", label: "Class" }, { key: "teacher_name", label: "By" },
+        { key: "share_level", label: "Sharing", render: (n) => <Badge>{n.share_level}</Badge> },
+      ]} actions={(n) => <button type="button" className="btn btn--small btn--ghost" aria-label={`Read ${n.title}`} onClick={() => setPanel(n.id)}>Read</button>} />
+      {open && <SidePanel title={open.title} onClose={() => setPanel(null)}><p style={{ whiteSpace: "pre-wrap" }}>{open.content}</p></SidePanel>}
+      {panel === "new" && <FormPanel title="Add note" submitLabel="Add note" onClose={() => setPanel(null)} onDone={notes.reload} onSubmit={create} fields={[
+        { name: "title", label: "Title", required: true },
+        { name: "subject", label: "Subject", required: true },
+        { name: "class_name", label: "Class", required: true },
+        { name: "share_level", label: "Sharing", type: "select", required: true, value: "private", options: [{ value: "private", label: "Private" }, { value: "school", label: "School" }] },
+        { name: "content", label: "Content", type: "textarea", required: true, rows: 8 },
+      ]} />}
+    </Page>
   )
 }

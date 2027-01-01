@@ -22,7 +22,7 @@ from backend.models import *  # noqa: E402,F401,F403  -- registers all tables on
 from sqlmodel import SQLModel  # noqa: E402
 
 config = context.config
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))  # % is special to configparser
 
 if config.config_file_name is not None and not config.attributes.get("from_app"):
     fileConfig(config.config_file_name)

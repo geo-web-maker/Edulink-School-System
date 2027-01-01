@@ -274,9 +274,9 @@ verification**. Source checks passing is not a production release approval.
 Deploy order:
 
 1. `pip install -r backend/requirements.txt` (adds `redis`).
-2. Nothing to run by hand: the API applies pending migrations when it starts (Postgres only, not in
-   development). If a migration fails, startup stops and the log says why. Set `AUTO_MIGRATE=false`
-   to turn this off and run `python -m alembic -c backend/alembic.ini upgrade head` yourself.
+2. Nothing to run by hand: when the API starts against Postgres it runs pending migrations, then adds any
+   missing table, column or index. It never drops or changes an existing column. Set `AUTO_MIGRATE=false`
+   to turn this off.
 3. Deploy the API, then the superadmin and teacher apps.
 4. On Render, create a Key Value store in the API's region, set `maxmemory-policy` to `allkeys-lru`,
    and put its internal URL in `REDIS_URL`. Without it the API keeps a small cache in its own memory.

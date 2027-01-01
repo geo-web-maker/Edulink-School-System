@@ -17,8 +17,11 @@ export function SuperadminAuthProvider({ apiClient, adminAppUrl = "/", children 
     return "superadmin"
   }
 
-  const impersonateSchool = async (schoolId) => {
-    const data = await apiClient.api(`/api/superadmin/schools/${schoolId}/impersonate`, { method: "POST" })
+  const impersonateSchool = async (schoolId, { canEdit = false } = {}) => {
+    const data = await apiClient.api(`/api/superadmin/schools/${schoolId}/impersonate`, {
+      method: "POST",
+      body: JSON.stringify({ can_edit: canEdit }),
+    })
     return { ...data, adminAppUrl }
   }
 

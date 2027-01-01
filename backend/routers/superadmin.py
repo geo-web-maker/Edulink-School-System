@@ -32,7 +32,7 @@ from sqlmodel import Session, select, update
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolDomain, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
+from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationAction, ImpersonationGrant, School, SchoolDomain, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
 from .platform import primary_database
 from ..services.cloudinary_upload import upload_logo
 from ..services.branding import normalize_hex_color
@@ -412,13 +412,19 @@ async def restore_school_signing_key(
 # that point on it's just an ordinary admin session running the exact same
 # /admin/* pages/endpoints -- no plumbing changes needed there.
 
+class ImpersonationRequest(BaseModel):
+    can_edit: bool = False
+
+
 @router.post("/schools/{school_id}/impersonate")
-def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+def impersonate_school_admin(school_id: int, data: ImpersonationRequest | None = None,
+                             payload=Depends(require_superadmin), db: Session = Depends(get_session)):
     school = db.get(School, school_id)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
     admin = db.exec(
         select(Teacher).where(Teacher.school_id == school_id, Teacher.is_admin == True, Teacher.active == True)  # noqa: E712
+        .order_by(Teacher.is_owner.desc(), Teacher.id)  # the owner sees every page
     ).first()
     if not admin:
         raise HTTPException(status_code=404, detail="This school has no active admin account yet")
@@ -434,6 +440,7 @@ def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin)
         requested_by=str(payload.get("username", payload.get("sub", "superadmin"))),
         expires_at=(datetime.utcnow() + timedelta(minutes=2)).isoformat(),
         created_at=datetime.utcnow().isoformat(),
+        can_edit=bool(data and data.can_edit),
     )
     db.add(grant)
     db.commit()
@@ -446,6 +453,7 @@ def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin)
         "school_name": school.name,
         "admin_name": admin.name,
         "expires_in_seconds": 120,
+        "can_edit": grant.can_edit,
     }
 
 
@@ -489,7 +497,8 @@ def exchange_impersonation_code(data: ImpersonationExchange, db: Session = Depen
         str(admin.id),
         "admin",
         grant.school_id,
-        extra={"teacher_name": admin.name, "subject": admin.subject, "impersonated_by": grant.requested_by},
+        extra={"teacher_name": admin.name, "subject": admin.subject, "impersonated_by": grant.requested_by,
+               "can_edit": grant.can_edit},
         expiry_minutes=60,
     )
     return {
@@ -501,8 +510,16 @@ def exchange_impersonation_code(data: ImpersonationExchange, db: Session = Depen
             "school_id": grant.school_id,
             "school_name": school.name,
             "impersonated_by": grant.requested_by,
+            "can_edit": grant.can_edit,
         },
     }
+
+
+@router.get("/schools/{school_id}/visit-actions")
+def visit_actions(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    rows = db.exec(select(ImpersonationAction).where(ImpersonationAction.school_id == school_id)
+                   .order_by(ImpersonationAction.id.desc()).limit(20)).all()
+    return {"actions": [row.model_dump() for row in rows]}
 
 
 # -- Branding (guide-driven addition) -----------------------------------------

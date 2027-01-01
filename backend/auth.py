@@ -109,10 +109,16 @@ def decode_token_raw(token: str) -> dict:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-def decode_token(creds: HTTPAuthorizationCredentials = Depends(security)):
+def decode_token(request: Request, creds: HTTPAuthorizationCredentials = Depends(security)):
     if not creds:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return decode_token_raw(creds.credentials)
+    payload = decode_token_raw(creds.credentials)
+    if payload.get("impersonated_by"):
+        # Read by the middleware, which logs every change attempted in a visit.
+        request.state.impersonation = (payload.get("school_id"), payload["impersonated_by"])
+        if not payload.get("can_edit") and request.method not in {"GET", "HEAD", "OPTIONS"}:
+            raise HTTPException(status_code=403, detail="This visit is view only. Reopen with editing to make changes.")
+    return payload
 
 
 ADMIN_PAGE_PREFIXES = {

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime
+import logging
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -158,6 +160,19 @@ async def tenant_and_cors_gate(request: Request, call_next):
     return response
 
 
+def _record_visit_action(db_engine, visit, method: str, path: str, status_code: int) -> None:
+    from .models import ImpersonationAction
+    school_id, requested_by = visit
+    try:
+        with Session(db_engine) as db:
+            db.add(ImpersonationAction(at=datetime.utcnow().isoformat() + "Z", school_id=school_id,
+                                       requested_by=requested_by, method=method, path=path,
+                                       status_code=status_code))
+            db.commit()
+    except Exception:  # the change already happened; do not turn it into an error
+        logging.getLogger("uvicorn.error").exception("Could not record a visit action: %s %s", method, path)
+
+
 async def _measured(request: Request, call_next, db_engine):
     """Time the request, count its queries and turn crashes into a quotable reference."""
     counter = [0]
@@ -182,6 +197,10 @@ async def _measured(request: Request, call_next, db_engine):
         if failure is not None:
             response = JSONResponse(status_code=500, content={
                 "detail": f"Something went wrong on our side. Reference: {reference}", "reference": reference})
+    visit = getattr(request.state, "impersonation", None)
+    if visit and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        await asyncio.to_thread(_record_visit_action, db_engine, visit, request.method,
+                                request.url.path, response.status_code)
     if metrics.due():
         await asyncio.to_thread(metrics.flush, db_engine)
     return response

@@ -9,7 +9,7 @@ from .superadmin import SuperadminAccount
 from .grading import GradingScheme, GradingComponent, GradeBand
 from .submissions import SubjectSubmission, StudentMark
 from .notes import TeacherNote
-from .auth_models import OTPStore, ImpersonationGrant
+from .auth_models import OTPStore, ImpersonationGrant, ImpersonationAction
 from .results import ResultsRelease
 from .delivery import SchoolDomain, SchoolSigningKey, MobileBuild, WebBundleRelease
 from .uneb import (
@@ -34,6 +34,7 @@ __all__ = [
     "TeacherNote",
     "OTPStore",
     "ImpersonationGrant",
+    "ImpersonationAction",
     "SchoolDomain",
     "SchoolSigningKey",
     "MobileBuild",

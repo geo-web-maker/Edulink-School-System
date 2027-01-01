@@ -92,6 +92,21 @@ function DomainsCard({ school }) {
   )
 }
 
+function VisitLog({ school }) {
+  const log = useLoad(() => api(`/api/superadmin/schools/${school.id}/visit-actions`), [school.id])
+  const actions = log.data?.actions || []
+  if (!actions.length) return null
+  return (
+    <Card title="Changes made while viewing as admin">
+      {actions.map((a) => (
+        <span key={a.id} className="muted">
+          {new Date(a.at).toLocaleString()} · {a.requested_by} · <code>{a.method} {a.path}</code> · {a.status_code < 400 ? "done" : `refused (${a.status_code})`}
+        </span>
+      ))}
+    </Card>
+  )
+}
+
 function EnrollPanel({ onClose, onEnrolled }) {
   const presets = useLoad(() => api("/api/superadmin/grading/presets").then((d) => d.presets), [])
   const submit = async (values) => {
@@ -142,14 +157,20 @@ function ManagePanel({ school, onClose, onChanged }) {
     onChanged()
   }, "Signing key restored.")
 
-  const viewAsAdmin = () => action.run(async () => {
-    const session = await impersonateSchool(school.id)
+  const [link, setLink] = useState("")
+  const [editing, setEditing] = useState(false)
+
+  const adminLink = async () => {
+    const session = await impersonateSchool(school.id, { canEdit: editing })
     // The school's own admin domain when it has one, otherwise the shared admin app.
     const target = session.admin_app_url || session.adminAppUrl
     // Without an address the link would point back at this app and silently return to Schools.
     if (!target || target === "/") throw new Error("This school has no verified admin domain, and VITE_ADMIN_APP_URL is not set for the shared admin app.")
-    window.location.assign(handoffUrl(target, school, session.handoff_code, window.location.origin))
-  })
+    return handoffUrl(target, school, session.handoff_code, window.location.origin, `${window.location.origin}/schools`)
+  }
+
+  const viewAsAdmin = () => action.run(async () => { window.location.assign(await adminLink()) })
+  const createLink = () => action.run(async () => { setLink(await adminLink()) })
 
   const saveBranding = async (values) => {
     const body = new FormData()
@@ -165,11 +186,25 @@ function ManagePanel({ school, onClose, onChanged }) {
         <div className="row"><Badge tone={status.tone}>{status.label}</Badge><span className="muted">{titleCase(school.plan || "basic_trial")} · until {shortDate(school.access_end)}</span></div>
         <span className="muted">{school.student_count} students · {school.teacher_count} teachers</span>
         <span className="muted">Slug: <code>{school.slug}</code></span>
+        <label className="row">
+          <input type="checkbox" checked={editing} onChange={(e) => { setEditing(e.target.checked); setLink("") }} />
+          <span>Allow editing during this visit</span>
+        </label>
         <div className="row">
           <button type="button" className="btn" disabled={!school.has_admin || action.busy} onClick={viewAsAdmin}>View as admin</button>
+          <button type="button" className="btn btn--ghost" disabled={!school.has_admin || action.busy} onClick={createLink}>Create link</button>
           {!school.has_admin && <span className="muted">This school has no admin account.</span>}
         </div>
+        {link && (
+          <label className="field">
+            <span>Works once, within 2 minutes</span>
+            <input readOnly value={link} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn btn--ghost btn--small" onClick={() => navigator.clipboard?.writeText(link)}>Copy</button>
+          </label>
+        )}
       </Card>
+
+      <VisitLog school={school} />
 
       <DetailsCard school={school} onChanged={onChanged} />
 

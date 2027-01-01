@@ -11,7 +11,10 @@ export default function AdminImpersonationHandoff({ apiClient }) {
   useEffect(() => {
     if (started.current) return
     started.current = true
-    const code = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("code")
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""))
+    const code = fragment.get("code")
+    // Where Exit returns to. Web addresses only, never javascript: and the like.
+    const back = /^https?:\/\//i.test(fragment.get("back") || "") ? fragment.get("back") : ""
     if (!code) {
       setError("The admin handoff link is missing its code. Return to Superadmin and try again.")
       return
@@ -22,7 +25,7 @@ export default function AdminImpersonationHandoff({ apiClient }) {
       method: "POST",
       body: JSON.stringify({ code }),
     }).then(async (data) => {
-      await saveSession(data.token, data.user)
+      await saveSession(data.token, { ...data.user, back })
       navigate("/dashboard", { replace: true })
     }).catch((exchangeError) => {
       setError(exchangeError.message || "This handoff link is invalid or has expired.")

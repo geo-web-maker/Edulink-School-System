@@ -20,10 +20,10 @@ export const cycles = (school) =>
  * for per-school domains, e.g. https://admin.{slug}.edulink.example.
  * The code goes in the fragment so it never reaches web server logs.
  */
-export function handoffUrl(template, school, code, origin) {
+export function handoffUrl(template, school, code, origin, back = "") {
   const base = String(template || "/").replaceAll("{slug}", encodeURIComponent(school?.slug || ""))
   const url = new URL(base, origin)
   url.pathname = `${url.pathname.replace(/\/$/, "")}/handoff`
-  url.hash = `code=${encodeURIComponent(code)}`
+  url.hash = `code=${encodeURIComponent(code)}${back ? `&back=${encodeURIComponent(back)}` : ""}`
   return url.toString()
 }

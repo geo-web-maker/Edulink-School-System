@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom"
+import { useAuth } from "@edulink/auth/context"
 import { StaffAuthProvider } from "@edulink/auth/staff"
 import { BrandingProvider, ProtectedRoute, SidebarShell, ThemeProvider } from "@edulink/ui"
 import StaffLoginPage from "@edulink/ui/login/staff"
@@ -7,6 +8,7 @@ import { api, apiClient } from "./lib/api.js"
 import { ClientUpdateNotice } from "@edulink/ui/ClientUpdateNotice"
 import { appConfig } from "./lib/config.js"
 import SyncStatus from "./components/SyncStatus.jsx"
+import VisitBanner from "./components/VisitBanner.jsx"
 import AdminImpersonationHandoff from "./components/AdminImpersonationHandoff.jsx"
 import AdminDashboard from "./routes/admin/Dashboard.jsx"
 import AdminStudents from "./routes/admin/Students.jsx"
@@ -47,6 +49,7 @@ const NAV = [
 ]
 
 function AdminShell({ children }) {
+  const { user } = useAuth()
   const [accessState, setAccessState] = useState(null)
   useEffect(() => {
     let active = true
@@ -66,7 +69,7 @@ function AdminShell({ children }) {
     if (item.feature && features[item.feature] === false) return false
     return true
   })
-  return <ProtectedRoute role="admin"><SidebarShell compactStatus items={items} title="EduLink Admin" syncStatus={<SyncStatus />}>{children}</SidebarShell></ProtectedRoute>
+  return <ProtectedRoute role="admin"><SidebarShell banner={user?.impersonated_by ? <VisitBanner /> : null} compactStatus items={items} title="EduLink Admin" syncStatus={<SyncStatus />}>{children}</SidebarShell></ProtectedRoute>
 }
 
 function AppRoutes() {

@@ -32,3 +32,15 @@ class ImpersonationGrant(SQLModel, table=True):
     expires_at: str
     used: bool = False
     created_at: str
+    can_edit: bool = False  # a visit is read-only unless asked otherwise
+
+
+class ImpersonationAction(SQLModel, table=True):
+    """A change (or attempted change) made while an operator viewed a school."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    at: str = Field(index=True)
+    school_id: int = Field(index=True)
+    requested_by: str
+    method: str
+    path: str
+    status_code: int

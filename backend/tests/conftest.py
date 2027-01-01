@@ -4,6 +4,7 @@ import os
 # The test app must behave like production for startup and route-registration
 # checks. Schema creation is handled explicitly by the temporary test engine.
 os.environ["ENVIRONMENT"] = "production"
+os.environ["AUTO_MIGRATE"] = "false"
 os.environ["SECRET_KEY"] = "edulink-test-secret-not-for-production"
 os.environ["DATABASE_URL"] = "sqlite:///./edulink-tests-unused.db"
 os.environ.pop("EGOSMS_USERNAME", None)

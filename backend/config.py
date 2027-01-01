@@ -94,3 +94,6 @@ CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").strip().lower() in {"1", "tru
 
 # Monitoring
 SMS_CREDIT_LOW = int(os.getenv("SMS_CREDIT_LOW", "50"))
+
+# Run pending database migrations when the API starts (Postgres only).
+AUTO_MIGRATE = os.getenv("AUTO_MIGRATE", "true").strip().lower() in {"1", "true", "yes", "on"}

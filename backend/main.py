@@ -190,6 +190,9 @@ async def _measured(request: Request, call_next, db_engine):
 def on_startup():
     if config.ENVIRONMENT == "development":
         create_db_and_tables()
+    elif config.AUTO_MIGRATE and engine.dialect.name == "postgresql":
+        from .services.migrate import ensure_schema
+        ensure_schema(engine)
 
 
 @app.get("/api/health")

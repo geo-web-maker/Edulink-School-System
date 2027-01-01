@@ -14,6 +14,7 @@ from typing import Any
 from sqlmodel import Session, select
 
 from ..database import engine
+from .school_access import is_disabled
 from .school_db import open_school_session
 from ..models import Notice, NoticeDelivery, Student, Teacher
 from ..config import ENVIRONMENT, EGOSMS_PASSWORD, EGOSMS_USERNAME
@@ -100,6 +101,8 @@ async def dispatch_notice(notice_id: int, school_id: int) -> dict[str, int]:
         return {"sent": 0, "failed": 0}
     cutoff = (datetime.utcnow() - timedelta(minutes=15)).replace(microsecond=0).isoformat() + "Z"
     with open_school_session(engine, school_id) as db:
+        if is_disabled(db, school_id):
+            return {"sent": 0, "failed": 0}
         notice = db.exec(select(Notice).where(Notice.id == notice_id, Notice.school_id == school_id)).first()
         if not notice or notice.status in {"cancelled", "sent"}:
             return {"sent": 0, "failed": 0}

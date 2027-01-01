@@ -8,6 +8,7 @@ from ..database import get_session
 from ..models import Teacher
 from ..services.otp import create_and_send_otp, verify_and_consume_otp
 from ..services.passwords import hash_password, verify_password
+from ..services.school_access import ensure_open
 from ..services.tenant_domains import school_id_for_request
 
 
@@ -174,6 +175,7 @@ def build_staff_auth_router(prefix: str, role: str | None):
     @router.post("/login")
     async def login(data: StaffLoginStep1, request: Request, db: Session = Depends(get_session)):
         data.school_id = school_id_for_request(request, db, data.school_id)
+        ensure_open(db, data.school_id)
         return await _login_step1(data, role, db)
 
     @router.post("/verify-2fa")
@@ -187,11 +189,13 @@ def build_staff_auth_router(prefix: str, role: str | None):
     @router.post("/forgot-password")
     async def forgot(data: ForgotPassword, request: Request, db: Session = Depends(get_session)):
         data.school_id = school_id_for_request(request, db, data.school_id)
+        ensure_open(db, data.school_id)
         return await _forgot_password(data, role, db)
 
     @router.post("/reset-password")
     def reset(data: ResetPassword, request: Request, db: Session = Depends(get_session)):
         data.school_id = school_id_for_request(request, db, data.school_id)
+        ensure_open(db, data.school_id)
         return _reset_password(data, role, db)
 
     return router

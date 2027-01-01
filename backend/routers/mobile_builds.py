@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import config
-from ..auth import require_superadmin, scoped_school_id, require_owner
+from ..auth import ensure_feature, require_superadmin, scoped_school_id, require_owner
 from ..database import get_session
 from ..models import MobileBuild, School, SchoolDomain, SchoolSigningKey
 from ..services.delivery_storage import (
@@ -167,6 +167,7 @@ def request_school_build(
     db: Session = Depends(get_session),
 ):
     school_id = scoped_school_id(payload)
+    ensure_feature(db, school_id, "branded_apps")
     school = db.get(School, school_id)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")

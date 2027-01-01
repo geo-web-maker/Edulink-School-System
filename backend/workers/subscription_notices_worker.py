@@ -78,7 +78,7 @@ async def run_once(today: date | None = None) -> dict[str, int]:
             # Failed claims are retried by _claim_notice; the 3-day window
             # takes priority over a still-failed 14-day notice.
             warn_days = _warning_for_days_left(days_left)
-            if warn_days not in (14, 3):
+            if school.disabled_at or warn_days not in (14, 3):
                 skipped += 1
                 continue
 

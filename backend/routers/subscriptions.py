@@ -12,30 +12,12 @@ from ..models import (Invoice, PlatformSetting, ScheduledPayment, School, School
     SubscriptionPayment, SupportMessage, Teacher)
 from ..services.audit import audit
 from ..services.clock import school_today
+from ..services.plans import FEATURES, PLAN_DEFAULTS, catalogue
 from ..services.receipt_pdf import render_receipt_pdf
 from fastapi.responses import Response
 
 admin_router = APIRouter(prefix="/api/admin/subscription", tags=["subscription"])
 superadmin_router = APIRouter(prefix="/api/superadmin", tags=["superadmin subscription"])
-
-FEATURES = {
-    "attendance": "Registers, attendance trends and absence alerts",
-    "bursar": "Fee structures, receipts, balances and defaulter lists",
-    "analytics": "School and class performance analytics",
-    "pdf_reports": "Downloadable student, class and school reports",
-    "communications": "Parent and staff notices by in-app and SMS",
-    "discipline": "Incident logging, review and parent-visible history",
-    "timetable": "Timetable, cover and period management",
-    "uneb": "UNEB candidate readiness and exports when templates are loaded",
-}
-PLAN_DEFAULTS = {
-    "basic_trial": {"attendance": True, "timetable": True, "uneb": True, "communications": False,
-                    "bursar": False, "discipline": False, "analytics": False, "pdf_reports": False},
-    "standard": {"attendance": True, "timetable": True, "uneb": True, "communications": True,
-                 "bursar": True, "discipline": True, "analytics": False, "pdf_reports": False},
-    "premium": {key: True for key in FEATURES},
-}
-
 
 class SubscriptionUpdate(BaseModel):
     plan: str
@@ -185,6 +167,11 @@ def create_support_message(data: SupportIn, request: Request,
     audit(db, school_id, payload, "subscription.support.created", thread_id, {"subject": data.subject}, "subscription",
         request.client.host if request.client else None)
     db.commit(); db.refresh(row); return {"message": row.model_dump()}
+
+
+@superadmin_router.get("/plans")
+def plan_catalogue(payload=Depends(require_superadmin)):
+    return catalogue()
 
 
 @superadmin_router.put("/schools/{school_id}/subscription")

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
-import { Badge, Card, DataList, FormPanel, Page, Sections, Stat, useLoad } from "@edulink/ui"
+import { Badge, Card, DataList, FormPanel, Page, Sections, Stat, useAction, useLoad } from "@edulink/ui"
 import { api } from "../../lib/api.js"
 
 const TONE = { ok: "approved", warning: "submitted", down: "danger" }
 const LABEL = { ok: "Working", warning: "Check", down: "Down" }
-const VIEWS = [{ value: "system", label: "System" }, { value: "schools", label: "Schools" }, { value: "errors", label: "Errors" }, { value: "alerts", label: "Alerts" }, { value: "databases", label: "Databases" }]
+const VIEWS = [{ value: "system", label: "System" }, { value: "schools", label: "Schools" }, { value: "errors", label: "Errors" }, { value: "alerts", label: "Alerts" }, { value: "databases", label: "Databases" }, { value: "backups", label: "Backups" }]
 
 const when = (value) => (value ? new Date(value).toLocaleString() : "Never")
 
@@ -124,6 +124,28 @@ function Databases({ adding, onClose }) {
   )
 }
 
+function Backups() {
+  const data = useLoad(() => api("/api/superadmin/backups"), [])
+  const action = useAction()
+  const run = () => action.run(() => api("/api/superadmin/backups/run", { method: "POST" }), "Backup started. Reload in a few minutes.")
+  return (
+    <>
+      {data.data && <p className="muted">{data.data.configured ? `Changes are saved every ${data.data.interval_minutes} minutes while the API is running, with a daily copy from GitHub Actions.` : "Backups are not configured. Set the B2 settings and the master key on the API."}</p>}
+      <div className="row">
+        <button type="button" className="btn" disabled={action.busy || !data.data?.configured} onClick={run}>Back up now</button>
+        <button type="button" className="btn btn--ghost" onClick={data.reload}>Reload</button>
+      </div>
+      {action.notice}
+      <DataList label="Backups" rows={data.data?.databases ?? null} error={data.error} onRetry={data.reload} rowKey={(d) => d.scope} columns={[
+        { key: "label", label: "Database" },
+        { key: "app", label: "Last from the app", render: (d) => when(d.app) },
+        { key: "github", label: "Last from GitHub", render: (d) => when(d.github) },
+        { key: "state", label: "State", render: (d) => (d.failed.length ? <Badge tone="danger">Last run failed</Badge> : d.stale ? <Badge tone="danger">Overdue</Badge> : d.last_success ? <Badge tone="approved">Working</Badge> : <Badge tone="submitted">Never run</Badge>) },
+      ]} />
+    </>
+  )
+}
+
 export default function Diagnostics() {
   const [view, setView] = useState("system")
   const [adding, setAdding] = useState(false)
@@ -135,6 +157,7 @@ export default function Diagnostics() {
       {view === "errors" && <Events key="errors" level="error" />}
       {view === "alerts" && <Events key="alerts" level="alert" />}
       {view === "databases" && <Databases adding={adding} onClose={() => setAdding(false)} />}
+      {view === "backups" && <Backups />}
     </Page>
   )
 }

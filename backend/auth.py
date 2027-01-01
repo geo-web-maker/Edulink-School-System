@@ -13,6 +13,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlmodel import Session
 
 from .services import metrics
+from .services.plans import PLAN_DEFAULTS
+from .services.school_access import ensure_open
 from .config import JWT_ALGORITHM, JWT_EXPIRY_DAYS, SECRET_KEY
 from .database import get_session
 
@@ -109,7 +111,8 @@ def decode_token_raw(token: str) -> dict:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-def decode_token(request: Request, creds: HTTPAuthorizationCredentials = Depends(security)):
+def decode_token(request: Request, creds: HTTPAuthorizationCredentials = Depends(security),
+                 db: Session = Depends(get_session)):
     if not creds:
         raise HTTPException(status_code=401, detail="Not authenticated")
     payload = decode_token_raw(creds.credentials)
@@ -120,6 +123,8 @@ def decode_token(request: Request, creds: HTTPAuthorizationCredentials = Depends
         request.state.impersonation = (payload.get("school_id"), payload["impersonated_by"])
         if not payload.get("can_edit") and request.method not in {"GET", "HEAD", "OPTIONS"}:
             raise HTTPException(status_code=403, detail="This visit is view only. Reopen with editing to make changes.")
+    elif payload.get("school_id") is not None:  # the operator may still look
+        ensure_open(db, payload["school_id"])
     return payload
 
 
@@ -190,13 +195,13 @@ def _load_school_module(db, school_id: int, module: str) -> bool:
     if feature is not None:
         return bool(feature.enabled)
     school = db.get(School, school_id)
-    plan_defaults = {
-        "basic_trial": {"attendance": True, "timetable": True, "uneb": True},
-        "standard": {"attendance": True, "timetable": True, "uneb": True,
-                     "communications": True, "bursar": True, "discipline": True},
-        "premium": {key: True for key in {"attendance", "timetable", "uneb", "communications", "bursar", "discipline", "analytics", "pdf_reports"}},
-    }
-    return bool(plan_defaults.get(getattr(school, "plan", "basic_trial"), plan_defaults["basic_trial"]).get(module, False))
+    defaults = PLAN_DEFAULTS.get(getattr(school, "plan", "basic_trial"), PLAN_DEFAULTS["basic_trial"])
+    return bool(defaults.get(module, False))
+
+
+def ensure_feature(db, school_id: int, feature: str):
+    if not school_module_enabled(db, school_id, feature):
+        raise HTTPException(status_code=402, detail={"detail": "module_not_enabled", "module": feature})
 
 
 def _check_school_module(db, school_id: int, page: str):

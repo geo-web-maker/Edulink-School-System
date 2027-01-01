@@ -92,6 +92,17 @@ RELEASE_PUBLISH_KEY = os.getenv("RELEASE_PUBLISH_KEY", "")
 REDIS_URL = os.getenv("REDIS_URL", "")
 CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 
+# Backups: a private Backblaze B2 bucket, reached through its S3 endpoint.
+B2_ENDPOINT = os.getenv("B2_ENDPOINT", "")
+B2_REGION = os.getenv("B2_REGION", "us-west-004")
+B2_BUCKET = os.getenv("B2_BUCKET", "")
+B2_KEY_ID = os.getenv("B2_KEY_ID", "")
+B2_APPLICATION_KEY = os.getenv("B2_APPLICATION_KEY", "")
+BACKUP_ENABLED = os.getenv("BACKUP_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+BACKUP_INTERVAL_MINUTES = max(15, int(os.getenv("BACKUP_INTERVAL_MINUTES", "60")))
+BACKUP_FULL_EVERY_HOURS = max(1, int(os.getenv("BACKUP_FULL_EVERY_HOURS", "24")))
+BACKUP_KEEP_DAYS = max(1, int(os.getenv("BACKUP_KEEP_DAYS", "30")))
+
 # Monitoring
 SMS_CREDIT_LOW = int(os.getenv("SMS_CREDIT_LOW", "50"))
 

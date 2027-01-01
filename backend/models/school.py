@@ -28,4 +28,6 @@ class School(SQLModel, table=True):
     access_end: Optional[str] = None
     status: str = "active"  # active | expiring | expired | suspended
     grace_days: int = 7
+    # Set when the operator closes the school; separate from the subscription.
+    disabled_at: Optional[str] = None
     sms_credit_balance: int = 0

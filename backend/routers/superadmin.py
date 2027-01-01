@@ -18,13 +18,14 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import re
 import secrets
 import zipfile
 from datetime import datetime, timedelta
 
 from sqlalchemy import func
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select, update
@@ -34,7 +35,8 @@ from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
 from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationAction, ImpersonationGrant, School, SchoolDomain, SchoolDatabase, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
 from .platform import primary_database
-from ..services import school_db
+from .. import config
+from ..services import backups, monitoring, school_db, school_delete
 from ..services.cloudinary_upload import upload_logo
 from ..services.branding import normalize_hex_color
 from ..services.delivery_storage import download_private, upload_private
@@ -318,6 +320,86 @@ def change_school_database(school_id: int, data: SchoolDatabaseIn, payload=Depen
     url = school_db.check_connection(db, data.url, school_id=school_id)
     row = school_db.attach(db, school, data.name, url)
     return {"name": row.name, "host": row.identity}
+
+
+class SchoolAccessIn(BaseModel):
+    disabled: bool
+
+
+@router.put("/schools/{school_id}/access")
+def set_school_access(school_id: int, data: SchoolAccessIn,
+                      payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    school.disabled_at = datetime.utcnow().replace(microsecond=0).isoformat() + "Z" if data.disabled else None
+    db.add(school)
+    # Logged centrally only: closing a school must work even if its database is down.
+    logging.getLogger("uvicorn.error").warning("School %s %s by %s", school_id,
+                                               "disabled" if data.disabled else "enabled", payload.get("sub"))
+    db.commit()
+    db.refresh(school)
+    return {"school": school.model_dump()}
+
+
+class DeleteSchoolIn(BaseModel):
+    confirm_name: str
+    without_backup: bool = False
+
+
+@router.post("/schools/{school_id}/delete")
+def remove_school(school_id: int, data: DeleteSchoolIn, payload=Depends(require_superadmin),
+                  db: Session = Depends(get_session)):
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    if not school.disabled_at:
+        raise HTTPException(status_code=409, detail="Disable the school first")
+    if data.confirm_name.strip() != school.name.strip():
+        raise HTTPException(status_code=400, detail="Type the school's name exactly to delete it")
+    name = school.name
+    central = db.get_bind()
+    backup_key = None
+    if not data.without_backup:
+        if not backups.configured():
+            raise HTTPException(status_code=409, detail="Backups are not configured. "
+                                "Tick 'Delete without a backup' if you are sure.")
+        try:
+            backup_key = backups.final_backup(central, school_id)
+        except Exception as error:
+            raise HTTPException(status_code=502, detail=f"The final backup failed ({type(error).__name__}), "
+                                "so nothing was deleted")
+    db.rollback()  # release this session's read before deleting on another connection
+    erased = False
+    try:
+        erased = school_delete.erase_database(central, school_id)
+    except Exception as error:
+        if not data.without_backup:
+            raise HTTPException(status_code=502, detail=f"Could not erase the school's database "
+                                f"({type(error).__name__}), so the school was not deleted")
+        logging.getLogger("uvicorn.error").error("School %s database was not erased: %s",
+                                                 school_id, type(error).__name__)
+    school_delete.delete_school(central, school_id)
+    logging.getLogger("uvicorn.error").warning("School %s deleted by %s, backup %s",
+                                               school_id, payload.get("sub"), backup_key)
+    return {"deleted": name, "backup": backup_key, "erased": erased, "keep_days": config.BACKUP_KEEP_DAYS}
+
+
+# -- Backups ------------------------------------------------------------------
+
+@router.get("/backups")
+def list_backup_status(payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    return {"configured": backups.configured(), "interval_minutes": config.BACKUP_INTERVAL_MINUTES,
+            "databases": monitoring.backup_status(db)}
+
+
+@router.post("/backups/run", status_code=202)
+def run_backups(background_tasks: BackgroundTasks, payload=Depends(require_superadmin),
+                db: Session = Depends(get_session)):
+    if not backups.configured():
+        raise HTTPException(status_code=409, detail="Backups are not configured")
+    background_tasks.add_task(backups.run_all, db.get_bind(), "app")
+    return {"started": True}
 
 
 # -- Per-school Android signing-key vault ------------------------------------

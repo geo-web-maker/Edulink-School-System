@@ -19,7 +19,7 @@ from .routers import (
     platform, schools_public, staff_access, student_management, subscriptions, superadmin,
     teacher, teacher_auth, teacher_management, timetable, uneb, uneb_management, web_bundles,
 )
-from .services import metrics, monitoring, school_db
+from .services import backups, metrics, monitoring, school_db
 from .services.tenant_domains import enforce_host_tenancy, is_allowed_origin
 
 app = FastAPI(title="EduLink API")
@@ -218,6 +218,8 @@ def on_startup():
             threading.Thread(target=school_db.prepare_all, args=(engine,), daemon=True).start()
     elif config.ENVIRONMENT == "development":
         create_db_and_tables()
+    if config.BACKUP_ENABLED and backups.configured():
+        backups.start_scheduler(engine)
 
 
 @app.get("/api/health")

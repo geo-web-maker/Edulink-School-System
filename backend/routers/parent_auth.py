@@ -6,6 +6,7 @@ from ..auth import make_token
 from ..database import get_session
 from ..models import Student
 from ..services.otp import create_and_send_otp, verify_and_consume_otp
+from ..services.school_access import ensure_open
 from ..services.tenant_domains import school_id_for_request
 
 router = APIRouter(prefix="/api/parent", tags=["parent-auth"])
@@ -32,6 +33,7 @@ async def request_otp(data: OTPRequest, request: Request, db: Session = Depends(
     matching the anti-enumeration pattern already used in
     teacher_auth.forgot_password."""
     data.school_id = school_id_for_request(request, db, data.school_id)
+    ensure_open(db, data.school_id)
     student = db.exec(
         select(Student).where(
             Student.parent_phone == data.phone, Student.school_id == data.school_id
@@ -46,6 +48,7 @@ async def request_otp(data: OTPRequest, request: Request, db: Session = Depends(
 @router.post("/verify-otp")
 def verify_otp(data: OTPVerify, request: Request, db: Session = Depends(get_session)):
     data.school_id = school_id_for_request(request, db, data.school_id)
+    ensure_open(db, data.school_id)
     if not verify_and_consume_otp(db, data.phone, data.otp, purpose="parent_login"):
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
     # Re-check membership now, at verify time -- request-otp no longer

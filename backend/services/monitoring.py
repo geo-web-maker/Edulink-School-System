@@ -17,6 +17,8 @@ from sqlmodel import Session, delete, select
 
 from .. import config
 from .school_db import across_schools, database_status
+from . import backups
+from ..models import SchoolDatabase
 from ..models import (DeviceSyncStatus, Heartbeat, MobileBuild, Notice, NoticeDelivery, ReportJob, RequestStat, School,
                       SchoolActivity, SchoolDomain, Student, SuperadminAccount, SystemEvent, Teacher)
 from .cache import cache
@@ -122,6 +124,40 @@ def queue_check(db: Session) -> dict:
                   oldest_minutes=longest)
 
 
+def backup_status(db: Session) -> list[dict]:
+    """Newest successful backup of each database, from the app or GitHub."""
+    names = dict(db.exec(select(School.id, School.name)).all())
+    targets = [("central", "Central database")] + [
+        (f"school-{row.school_id}", names.get(row.school_id, row.name))
+        for row in db.exec(select(SchoolDatabase)).all()]
+    beats = {row.name: row for row in db.exec(select(Heartbeat)).all()}
+    limit = ago(minutes=max(3 * config.BACKUP_INTERVAL_MINUTES, 180))
+    out = []
+    for scope, label in targets:
+        rows = {source: beats.get(f"backup:{source}:{scope}") for source in ("app", "github")}
+        last = max((row.last_run_at for row in rows.values() if row), default="")
+        out.append({"scope": scope, "label": label, "last_success": last or None,
+                    "stale": bool(last) and last < limit,
+                    "app": rows["app"].last_run_at if rows["app"] else None,
+                    "github": rows["github"].last_run_at if rows["github"] else None,
+                    "failed": [source for source, row in rows.items() if row and not row.ok]})
+    return out
+
+
+def backup_check(db: Session) -> dict:
+    if not backups.configured():
+        return _check("backups", "Backups", "warning", "Not configured")
+    rows = backup_status(db)
+    stale = [row["label"] for row in rows if row["stale"]]
+    failed = [row["label"] for row in rows if row["failed"]]
+    never = [row["label"] for row in rows if not row["last_success"]]
+    if stale:
+        return _check("backups", "Backups", "down", f"Overdue: {', '.join(stale[:5])}")
+    if failed or never:
+        return _check("backups", "Backups", "warning", f"Check: {', '.join((failed + never)[:5])}")
+    return _check("backups", "Backups", "ok", f"{len(rows)} databases backed up")
+
+
 def system_health(db: Session) -> list[dict]:
     checks = [_check("api", "API", "ok", "Responding"), database_check(db)]
     if checks[1]["status"] == "down":
@@ -158,6 +194,8 @@ def system_health(db: Session) -> list[dict]:
             state, detail = ("warning" if item["ms"] > 2000 else "ok"), f"{item['name']}: {item['ms']} ms{size}"
         checks.append(_check(f"database:{item['school_id']}",
                              f"Database: {names.get(item['school_id'], item['school_id'])}", state, detail))
+
+    checks.append(backup_check(db))
 
     checks.append(_check("storage", "File storage", "ok" if storage_ready() else "warning",
                          "Configured" if storage_ready() else "Not configured"))
@@ -236,6 +274,8 @@ def school_health(db: Session) -> list[dict]:
         issues = []
         if school.id in unreachable:
             issues.append("Database unreachable")
+        if school.disabled_at:
+            issues.append("Disabled")
         if school.status == "suspended":
             issues.append("Suspended")
         if days_left is not None and days_left < 0:

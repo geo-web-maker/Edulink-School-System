@@ -123,6 +123,47 @@ function VisitLog({ school }) {
   )
 }
 
+function AccessCard({ school, onChanged, onDeleted }) {
+  const action = useAction()
+  const [name, setName] = useState("")
+  const [withoutBackup, setWithoutBackup] = useState(false)
+  const disabled = Boolean(school.disabled_at)
+
+  const toggle = () => {
+    if (!disabled && !window.confirm(`Disable ${school.name}? Its admins, teachers and parents will be locked out.`)) return
+    action.run(async () => {
+      await api(`/api/superadmin/schools/${school.id}/access`, { method: "PUT", body: JSON.stringify({ disabled: !disabled }) })
+      onChanged()
+    }, disabled ? "School enabled." : "School disabled.")
+  }
+
+  const remove = (event) => {
+    event.preventDefault()
+    action.run(async () => {
+      const result = await api(`/api/superadmin/schools/${school.id}/delete`, { method: "POST", body: JSON.stringify({ confirm_name: name, without_backup: withoutBackup }) })
+      onDeleted(result)
+    }, "School deleted.")
+  }
+
+  return (
+    <Card title="Access">
+      <span className="muted">{disabled ? `Disabled on ${shortDate(school.disabled_at)}. Nobody at the school can sign in.` : "The school is open."}</span>
+      <div className="row">
+        <button type="button" className="btn btn--ghost" disabled={action.busy} onClick={toggle}>{disabled ? "Enable school" : "Disable school"}</button>
+      </div>
+      {disabled && (
+        <form className="form" onSubmit={remove}>
+          <span className="muted">Deleting erases the school, its records and its billing history. The backups are removed after the retention period (30 days unless changed).</span>
+          <label className="field"><span>Type {school.name} to confirm</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label className="row"><input type="checkbox" checked={withoutBackup} onChange={(e) => setWithoutBackup(e.target.checked)} /><span>Delete without a backup</span></label>
+          <button type="submit" className="btn" disabled={action.busy || name.trim() !== school.name.trim()}>Delete school</button>
+        </form>
+      )}
+      {action.notice}
+    </Card>
+  )
+}
+
 function EnrollPanel({ onClose, onEnrolled }) {
   const presets = useLoad(() => api("/api/superadmin/grading/presets").then((d) => d.presets), [])
   const submit = async (values) => {
@@ -153,7 +194,7 @@ function EnrollPanel({ onClose, onEnrolled }) {
   )
 }
 
-function ManagePanel({ school, onClose, onChanged }) {
+function ManagePanel({ school, onClose, onChanged, onDeleted }) {
   const { impersonateSchool } = useAuth()
   const action = useAction()
   const status = subscriptionSummary(school)
@@ -248,6 +289,8 @@ function ManagePanel({ school, onClose, onChanged }) {
         </label>
       </Card>
       {action.notice}
+
+      <AccessCard school={school} onChanged={onChanged} onDeleted={onDeleted} />
     </SidePanel>
   )
 }
@@ -318,11 +361,12 @@ export default function SuperadminSchools() {
           { key: "level", label: "Level", render: (s) => cycles(s) || titleCase(s.level) },
           { key: "student_count", label: "Students", render: (s) => s.student_count ?? "—" },
           { key: "plan", label: "Plan", render: (s) => titleCase(s.plan || "basic_trial") },
-          { key: "status", label: "Status", render: (s) => { const st = subscriptionSummary(s); return <Badge tone={st.tone}>{st.label}</Badge> } },
+          { key: "status", label: "Status", render: (s) => { if (s.disabled_at) return <Badge tone="danger">Disabled</Badge>; const st = subscriptionSummary(s); return <Badge tone={st.tone}>{st.label}</Badge> } },
         ]}
         actions={(s) => <button type="button" className="btn btn--small btn--ghost" aria-label={`Manage ${s.name}`} onClick={() => setManaging(s.id)}>Manage</button>}
       />
-      {selected && <ManagePanel school={selected} onClose={() => setManaging(null)} onChanged={schools.reload} />}
+      {selected && <ManagePanel key={selected.id} school={selected} onClose={() => setManaging(null)} onChanged={schools.reload}
+        onDeleted={(result) => { setManaging(null); setMessage(`Deleted ${result.deleted}.${result.backup ? ` Final backup, kept ${result.keep_days} days: ${result.backup}` : ""}`); schools.reload() }} />}
       {enrolling && <EnrollPanel onClose={() => setEnrolling(false)} onEnrolled={(text) => { setMessage(text); schools.reload() }} />}
     </Page>
   )

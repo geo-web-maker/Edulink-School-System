@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import config
-from ..auth import require_owner, require_superadmin, scoped_school_id
+from ..auth import ensure_feature, require_owner, require_superadmin, scoped_school_id
 from ..database import get_session
 from ..models import School, SchoolDomain
 
@@ -146,11 +146,13 @@ def list_domains(payload=Depends(require_owner()), db: Session = Depends(get_ses
 
 @router.post("", status_code=201)
 def request_domains(data: DomainRequest, payload=Depends(require_owner()), db: Session = Depends(get_session)):
+    ensure_feature(db, scoped_school_id(payload), "custom_domain")
     return _request(scoped_school_id(payload), data, db)
 
 
 @router.post("/verify")
 def verify_domains(payload=Depends(require_owner()), db: Session = Depends(get_session)):
+    ensure_feature(db, scoped_school_id(payload), "custom_domain")
     return _verify(scoped_school_id(payload), db)
 
 

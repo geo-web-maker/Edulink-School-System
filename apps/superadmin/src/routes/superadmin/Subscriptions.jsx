@@ -136,6 +136,25 @@ function PaymentInstructions({ onClose }) {
     onSubmit={(v) => send("/api/superadmin/platform-settings", "PUT", v)} />
 }
 
+function PlanComparison() {
+  const data = useLoad(() => api("/api/superadmin/plans"), [])
+  const plans = data.data?.plans || []
+  const rows = data.data && [
+    ...data.data.core.map((c) => ({ key: c.name, name: c.name, description: c.description, plans: Object.fromEntries(plans.map((p) => [p.key, true])) })),
+    ...data.data.features.map((f) => ({ ...f, name: titleCase(f.key) })),
+  ]
+  return (
+    <Card title="What each plan includes">
+      <span className="muted">Feature access on a school overrides its plan.</span>
+      <DataList label="Plan comparison" rows={rows} error={data.error} onRetry={data.reload} rowKey={(r) => r.key} columns={[
+        { key: "name", label: "Feature" },
+        { key: "description", label: "What it covers" },
+        ...plans.map((p) => ({ key: p.key, label: p.label, render: (r) => (r.plans[p.key] ? "Yes" : "—") })),
+      ]} />
+    </Card>
+  )
+}
+
 export default function Subscriptions() {
   const schools = useLoad(loadOverview, [])
   const [search, setSearch] = useState("")
@@ -170,6 +189,7 @@ export default function Subscriptions() {
         />
         {selected && <Detail key={selected.id} school={selected} onChanged={schools.reload} />}
       </div>
+      <PlanComparison />
       {instructions && <PaymentInstructions onClose={() => setInstructions(false)} />}
     </Page>
   )

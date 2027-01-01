@@ -23,6 +23,7 @@ import secrets
 import zipfile
 from datetime import datetime, timedelta
 
+from sqlalchemy import func
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -31,7 +32,8 @@ from sqlmodel import Session, select, update
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolSigningKey, SuperadminAccount, Student, Teacher
+from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
+from .platform import primary_database
 from ..services.cloudinary_upload import upload_logo
 from ..services.branding import normalize_hex_color
 from ..services.delivery_storage import download_private, upload_private
@@ -136,6 +138,10 @@ class EnrollSchool(BaseModel):
     admin_name: str
     admin_phone: str
     grading_preset_id: int | None = None
+    # Required at enrollment; the rest of the details can be completed later.
+    district: str = Field(min_length=1, max_length=80)
+    registration_number: str = ""
+    ownership: str = Field(default="", pattern="^(|government|private)$")
 
 
 def _seed_scheme(db: Session, school_id: int, name: str, level: str, outcome_type: str, components: list, bands: list):
@@ -156,6 +162,9 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     if data.level not in ("primary", "secondary"):
         raise HTTPException(status_code=400, detail="level must be primary or secondary")
 
+    if not data.district.strip():
+        raise HTTPException(status_code=400, detail="District is required")
+
     base_slug = _slugify(data.name) or "school"
     slug = base_slug
     n = 2
@@ -174,6 +183,11 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     db.add(school)
     db.commit()
     db.refresh(school)
+
+    db.add(SchoolProfile(school_id=school.id, district=data.district.strip(),
+                         registration_number=data.registration_number.strip(), ownership=data.ownership,
+                         onboarded_by=str(payload.get("sub")), database_id=primary_database(db).id))
+    db.commit()
 
     schemes_created = []
     # M15 is the single grading source of truth. New schools receive no
@@ -232,14 +246,21 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
     # alongside the bare rows so superadmin's schools list is actually an
     # overview, not just a picker.
     schools = db.exec(select(School)).all()
+    districts = dict(db.exec(select(SchoolProfile.school_id, SchoolProfile.district)).all())
     out = []
+    # One grouped query per figure instead of four queries for every school.
+    student_counts = dict(db.exec(select(Student.school_id, func.count()).group_by(Student.school_id)).all())
+    teacher_counts = dict(db.exec(select(Teacher.school_id, func.count()).group_by(Teacher.school_id)).all())
+    with_admin = set(db.exec(select(Teacher.school_id).where(Teacher.is_admin.is_(True))).all())
+    keys = {row.school_id: row for row in db.exec(select(SchoolSigningKey)).all()}
     for s in schools:
-        student_count = len(db.exec(select(Student).where(Student.school_id == s.id)).all())
-        teacher_count = len(db.exec(select(Teacher).where(Teacher.school_id == s.id)).all())
-        has_admin = db.exec(select(Teacher).where(Teacher.school_id == s.id, Teacher.is_admin.is_(True))).first() is not None
-        signing_key = db.exec(select(SchoolSigningKey).where(SchoolSigningKey.school_id == s.id)).first()
+        student_count = student_counts.get(s.id, 0)
+        teacher_count = teacher_counts.get(s.id, 0)
+        has_admin = s.id in with_admin
+        signing_key = keys.get(s.id)
         out.append({
             **s.model_dump(),
+            "district": districts.get(s.id, ""),
             "student_count": student_count,
             "teacher_count": teacher_count,
             "has_admin": has_admin,

@@ -3,6 +3,41 @@ import { Badge, Card, DataList, Form, Page, SidePanel, cycles, handoffUrl, match
 import { api, apiBlob } from "../../lib/api.js"
 import { useAuth } from "../../lib/auth.jsx"
 
+const OWNERSHIP = [{ value: "government", label: "Government" }, { value: "private", label: "Private" }]
+
+const DETAIL_FIELDS = [
+  ["district", "District", { required: true }], ["registration_number", "Registration / EMIS number"],
+  ["address", "Address"], ["phone", "School phone", { type: "tel" }], ["email", "School email", { type: "email" }],
+  ["head_teacher", "Head teacher"], ["billing_contact", "Billing contact"], ["billing_phone", "Billing phone", { type: "tel" }],
+  ["notes", "Notes", { type: "textarea" }],
+]
+
+function DetailsCard({ school, onChanged }) {
+  const data = useLoad(async () => {
+    const [{ details }, { databases }] = await Promise.all([api(`/api/superadmin/schools/${school.id}/details`), api("/api/superadmin/databases")])
+    return { details, databases }
+  }, [school.id])
+  const [saved, setSaved] = useState(false)
+  if (data.error) return <Card title="School details"><p className="auth-error" role="alert">{data.error}</p></Card>
+  if (!data.data) return <Card title="School details"><p className="muted">Loading…</p></Card>
+  const { details, databases } = data.data
+  const choices = databases.filter((d) => d.purpose === "primary" && d.status !== "retired")
+  const current = details?.database_id ?? choices[0]?.id
+  return (
+    <Card title="School details">
+      {!details && <span className="muted">Not recorded yet.</span>}
+      <Form submitLabel="Save details" onDone={() => { setSaved(true); onChanged() }}
+        onSubmit={(values) => api(`/api/superadmin/schools/${school.id}/details`, { method: "PUT", body: JSON.stringify({ ...values, database_id: values.database_id ? Number(values.database_id) : null }) })}
+        fields={[
+          ...DETAIL_FIELDS.map(([name, label, extra]) => ({ name, label, value: details?.[name] || "", ...extra })),
+          { name: "ownership", label: "Ownership", type: "select", placeholder: "Not recorded", options: OWNERSHIP, value: details?.ownership || "" },
+          { name: "database_id", label: "Main database", type: "select", value: current ? String(current) : "", options: choices.map((d) => ({ value: String(d.id), label: d.name })), hint: "A record only. All schools are still served by the database the server is connected to." },
+        ]} />
+      {saved && <p className="notice" role="status">Details saved.</p>}
+    </Card>
+  )
+}
+
 function EnrollPanel({ onClose, onEnrolled }) {
   const presets = useLoad(() => api("/api/superadmin/grading/presets").then((d) => d.presets), [])
   const submit = async (values) => {
@@ -15,7 +50,10 @@ function EnrollPanel({ onClose, onEnrolled }) {
       {presets.data === null && !presets.error ? <p className="muted">Loading…</p> : (
         <Form submitLabel="Enroll school" onSubmit={submit} onDone={(data) => { onEnrolled(`Enrolled ${data.school.name}. Admin login details for ${data.admin.name} were sent by SMS.`); onClose() }} fields={[
           { name: "name", label: "School name", required: true },
+          { name: "district", label: "District", required: true },
           { name: "location", label: "Location" },
+          { name: "registration_number", label: "Registration / EMIS number (optional)" },
+          { name: "ownership", label: "Ownership (optional)", type: "select", placeholder: "Not recorded", options: OWNERSHIP },
           { name: "level", label: "Level", type: "select", value: "secondary", required: true, options: [{ value: "primary", label: "Primary" }, { value: "secondary", label: "Secondary" }] },
           { name: "offers_o_level", label: "Offers O-level", type: "checkbox", value: true, show: secondary },
           { name: "offers_a_level", label: "Offers A-level", type: "checkbox", show: secondary },
@@ -75,6 +113,8 @@ function ManagePanel({ school, onClose, onChanged }) {
         </div>
       </Card>
 
+      <DetailsCard school={school} onChanged={onChanged} />
+
       <Card title="Branding">
         {school.logo_url && <img src={school.logo_url} alt={`${school.name} logo`} style={{ height: 48, alignSelf: "flex-start" }} />}
         <BrandingForm school={school} onSave={saveBranding} onSaved={onChanged} />
@@ -129,7 +169,7 @@ export default function SuperadminSchools() {
   const [managing, setManaging] = useState(null)
   const [enrolling, setEnrolling] = useState(false)
   const [message, setMessage] = useState("")
-  const rows = schools.data?.filter((s) => (!level || s.level === level) && matchesSearch(s, search, ["name", "location", "slug"]))
+  const rows = schools.data?.filter((s) => (!level || s.level === level) && matchesSearch(s, search, ["name", "district", "location", "slug"]))
   const selected = schools.data?.find((s) => s.id === managing)
 
   return (

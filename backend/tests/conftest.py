@@ -69,6 +69,17 @@ def fake_sms_provider(monkeypatch):
     yield SMS_OUTBOX
 
 
+@pytest.fixture(autouse=True)
+def fresh_cache_and_metrics():
+    """Each test has its own database, so nothing cached may carry over."""
+    from backend.services import metrics
+    from backend.services.cache import cache
+    cache.clear()
+    metrics.reset()
+    yield
+    cache.clear()
+
+
 @pytest.fixture
 def test_engine(tmp_path):
     """Create an isolated, temporary SQLite database for this test."""

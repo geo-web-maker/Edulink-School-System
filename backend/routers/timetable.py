@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from ..auth import require_page, require_role, scoped_school_id
 from ..database import get_session
+from ..services.cache import cache
 from ..models import Teacher
 from ..models.modules import Period, TimetableSlot, CoverRequest, AttendanceRegister, utcnow
 from ..services.audit import audit
@@ -143,17 +144,20 @@ def put_periods(data: list[PeriodIn], payload=Depends(require_page("timetable", 
 @router.get("/api/teacher/timetable/snapshot")
 def teacher_snapshot(request: Request, payload=Depends(require_role("teacher")), db: Session = Depends(get_session)):
     school_id = scoped_school_id(payload)
-    slots = db.exec(select(TimetableSlot).where(TimetableSlot.school_id == school_id).order_by(
-        TimetableSlot.class_name, TimetableSlot.day, TimetableSlot.period)).all()
-    periods = db.exec(select(Period).where(Period.school_id == school_id).order_by(Period.number)).all()
-    covers = db.exec(select(CoverRequest).where(CoverRequest.school_id == school_id,
-        CoverRequest.status.in_(["requested", "accepted", "confirmed", "unconfirmed"]))).all()
-    body = {"slots": [{"c": s.class_name, "d": s.day, "p": s.period, "s": s.subject, "t": s.teacher_id,
-                       "from": s.effective_from} for s in slots],
-            "periods": [{"n": p.number, "s": p.start, "e": p.end} for p in periods],
-            "covers": [{"id": c.id, "date": c.date, "class_name": c.class_name, "period": c.period,
-                        "original_teacher_id": c.original_teacher_id, "covering_teacher_id": c.covering_teacher_id,
-                        "status": c.status, "origin": c.origin} for c in covers]}
+    def load():
+        slots = db.exec(select(TimetableSlot).where(TimetableSlot.school_id == school_id).order_by(
+            TimetableSlot.class_name, TimetableSlot.day, TimetableSlot.period)).all()
+        periods = db.exec(select(Period).where(Period.school_id == school_id).order_by(Period.number)).all()
+        covers = db.exec(select(CoverRequest).where(CoverRequest.school_id == school_id,
+            CoverRequest.status.in_(["requested", "accepted", "confirmed", "unconfirmed"]))).all()
+        return {"slots": [{"c": s.class_name, "d": s.day, "p": s.period, "s": s.subject, "t": s.teacher_id,
+                           "from": s.effective_from} for s in slots],
+                "periods": [{"n": p.number, "s": p.start, "e": p.end} for p in periods],
+                "covers": [{"id": c.id, "date": c.date, "class_name": c.class_name, "period": c.period,
+                            "original_teacher_id": c.original_teacher_id, "covering_teacher_id": c.covering_teacher_id,
+                            "status": c.status, "origin": c.origin} for c in covers]}
+
+    body = cache.fetch("timetable", school_id, "snapshot", 3600, load)
     etag = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
     if request.headers.get("if-none-match", "").strip('"') == etag: return Response(status_code=304, headers={"ETag": etag})
     return Response(content=json.dumps(body), media_type="application/json", headers={"ETag": etag})

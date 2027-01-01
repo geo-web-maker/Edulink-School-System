@@ -126,7 +126,7 @@ def enforce_host_tenancy(request: Request, db: Session) -> None:
             request.state.resolved_school_id = domain.school_id
         return
     path = request.url.path
-    if path in {"/api/health", "/api/openapi.json", "/docs", "/redoc"}:
+    if path in {"/api/health", "/api/health/deep", "/api/openapi.json", "/docs", "/redoc"}:
         return
     # Owner-hosted control-plane routes are not school tenants. Mobile build
     # callbacks are protected by MOBILE_BUILD_TOKEN; release publication uses

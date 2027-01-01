@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from ..services.cache import cache
 from ..auth import require_role, scoped_school_id
 from ..database import get_session
 from ..models import Student, SubjectSubmission, StudentMark, Teacher, TeacherNote, TeacherSubjectAssignment, ClassTeacher
@@ -373,10 +374,13 @@ def get_class_students(
     school_id = scoped_school_id(payload)
     if not any(row["class_name"] == class_name for row in _teacher_mark_assignments(db, school_id, int(payload["sub"]))):
         raise HTTPException(status_code=403, detail="You are not assigned to this class")
-    students = db.exec(
-        select(Student).where(Student.school_id == school_id, Student.class_name == class_name, Student.status == "active")
-    ).all()
-    return {"students": [s.model_dump() for s in students]}
+    def load():
+        students = db.exec(select(Student).where(Student.school_id == school_id,
+            Student.class_name == class_name, Student.status == "active")).all()
+        return [s.model_dump() for s in students]
+
+    # The assignment check above runs on every request; only the list is cached.
+    return {"students": cache.fetch("classes", school_id, class_name, 3600, load)}
 
 
 @router.get("/submission-status")

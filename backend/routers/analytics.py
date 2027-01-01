@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 
 from ..auth import require_page, require_role, scoped_school_id
 from ..database import get_session
+from ..services.cache import cache
 from ..services.clock import school_today
 from ..models import (AttendanceEntry, AttendanceRegister, ReportJob, ResultsRelease,
     Student, StudentMark, SubjectSubmission, Teacher, TeacherSubjectAssignment)
@@ -142,6 +143,11 @@ def teacher_analytics(class_name: str, subject: str, term: str, year: int,
 def admin_analytics_summary(class_name: str = "", term: str = "Term 1", year: int | None = None,
                             payload=Depends(require_page("analytics", "view")), db: Session=Depends(get_session)):
     school_id = scoped_school_id(payload); year = year or school_today().year
+    return cache.fetch("analytics", school_id, f"summary:{class_name}:{term}:{year}", 300,
+                       lambda: _summary(db, school_id, class_name, term, year))
+
+
+def _summary(db: Session, school_id: int, class_name: str, term: str, year: int) -> dict:
     records = _term_data(db, school_id, term, year, class_name)
     stats = _stats(records)
     classes = _groups(records, "class_name"); subjects = _groups(records, "subject")
@@ -181,7 +187,8 @@ def identifier_spread(term: str = "Term 1", year: int | None = None,
 def term_trend(year: int | None = None, class_name: str = "",
                payload=Depends(require_page("analytics", "view")), db: Session=Depends(get_session)):
     school_id = scoped_school_id(payload); year = year or school_today().year
-    data = [{"term": f"Term {i}", **_stats(_term_data(db, school_id, f"Term {i}", year, class_name))} for i in (1, 2, 3)]
+    data = cache.fetch("analytics", school_id, f"trend:{class_name}:{year}", 300,
+        lambda: [{"term": f"Term {i}", **_stats(_term_data(db, school_id, f"Term {i}", year, class_name))} for i in (1, 2, 3)])
     return {"trend": data}
 
 

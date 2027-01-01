@@ -203,6 +203,7 @@ def test_superadmin_login_and_school_enrollment(client, db_session, world):
             "offers_a_level": False,
             "admin_name": "Gamma Admin",
             "admin_phone": "+256700000088",
+            "district": "Mbarara",
         },
     )
     assert enrolled.status_code == 200

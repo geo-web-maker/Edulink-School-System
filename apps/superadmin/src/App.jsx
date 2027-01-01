@@ -10,8 +10,9 @@ import SuperadminSchools from "./routes/superadmin/Schools.jsx"
 import SuperadminMobileBuilds from "./routes/superadmin/MobileBuilds.jsx"
 import Subscriptions from "./routes/superadmin/Subscriptions.jsx"
 import Grading from "./routes/superadmin/Grading.jsx"
+import Diagnostics from "./routes/superadmin/Diagnostics.jsx"
 
-const NAV = [{ to: "/schools", label: "Schools" }, { to: "/mobile-builds", label: "Mobile builds" }, { to: "/subscriptions", label: "Subscriptions" }, { to: "/grading", label: "Grading console" }]
+const NAV = [{ to: "/schools", label: "Schools" }, { to: "/mobile-builds", label: "Mobile builds" }, { to: "/subscriptions", label: "Subscriptions" }, { to: "/grading", label: "Grading console" }, { to: "/diagnostics", label: "Diagnostics" }]
 
 function AppRoutes() {
   return (
@@ -21,6 +22,7 @@ function AppRoutes() {
       <Route path="/mobile-builds" element={<ProtectedRoute role="superadmin"><SidebarShell compactStatus items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><SuperadminMobileBuilds /></SidebarShell></ProtectedRoute>} />
       <Route path="/subscriptions" element={<ProtectedRoute role="superadmin"><SidebarShell compactStatus items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><Subscriptions /></SidebarShell></ProtectedRoute>} />
       <Route path="/grading" element={<ProtectedRoute role="superadmin"><SidebarShell compactStatus items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><Grading /></SidebarShell></ProtectedRoute>} />
+      <Route path="/diagnostics" element={<ProtectedRoute role="superadmin"><SidebarShell compactStatus items={NAV} title="EduLink Superadmin" syncStatus={<SyncStatus />}><Diagnostics /></SidebarShell></ProtectedRoute>} />
       <Route path="/" element={<Navigate to="/schools" replace />} />
       <Route path="*" element={<Navigate to="/schools" replace />} />
     </Routes>

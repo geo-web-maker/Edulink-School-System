@@ -64,3 +64,11 @@ __all__ += [
     "Notice", "NoticeDelivery", "NotificationPreference", "PushToken", "PlatformSetting", "SchoolFeature", "Invoice", "ReportJob",
     "SubscriptionPayment", "ScheduledPayment", "SupportMessage", "SubscriptionNoticeLog", "IdempotencyRecord", "UnebCandidateSubject",
 ]
+
+from .platform import (
+    DatabaseRegistry, SchoolProfile, SchoolActivity, DeviceSyncStatus, SystemEvent, RequestStat, Heartbeat,
+)
+
+__all__ += [
+    "DatabaseRegistry", "SchoolProfile", "SchoolActivity", "DeviceSyncStatus", "SystemEvent", "RequestStat", "Heartbeat",
+]

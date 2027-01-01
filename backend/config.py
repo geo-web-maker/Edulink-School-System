@@ -86,3 +86,11 @@ GITHUB_REPOSITORY = os.getenv("GITHUB_REPOSITORY", "")
 GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main")
 MOBILE_BUILD_TOKEN = os.getenv("MOBILE_BUILD_TOKEN", "")
 RELEASE_PUBLISH_KEY = os.getenv("RELEASE_PUBLISH_KEY", "")
+
+# Cache. Empty REDIS_URL keeps a small in-process cache; set it to the Render
+# Key Value internal URL to share the cache between processes.
+REDIS_URL = os.getenv("REDIS_URL", "")
+CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+# Monitoring
+SMS_CREDIT_LOW = int(os.getenv("SMS_CREDIT_LOW", "50"))

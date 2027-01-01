@@ -1,5 +1,6 @@
 """M10 communications: controlled audience resolution and parent inbox."""
 from datetime import datetime, timedelta
+import hashlib
 import json
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -9,6 +10,7 @@ from sqlmodel import Session, select
 from ..auth import require_page, require_role, scoped_school_id
 from ..config import ENVIRONMENT, EGOSMS_PASSWORD, EGOSMS_USERNAME
 from ..database import get_session
+from ..services.cache import cache
 from ..models import Notice, NoticeDelivery, NotificationPreference, School, Student, Teacher
 from ..services.audit import audit
 from ..services.notifications import create_notice, dispatch_notice, due_notice_ids, SmsCreditsLow
@@ -159,16 +161,24 @@ async def process_due_notices(background_tasks: BackgroundTasks, payload=Depends
 @parent_router.get("/messages")
 def parent_messages(limit: int = 50, offset: int = 0, payload=Depends(require_role("parent")), db: Session = Depends(get_session)):
     school_id = scoped_school_id(payload); phone = payload["sub"]
-    deliveries = db.exec(select(NoticeDelivery).where(NoticeDelivery.school_id == school_id,
-        NoticeDelivery.recipient_type == "parent", NoticeDelivery.recipient_phone == phone,
-        NoticeDelivery.channel == "in_app").order_by(NoticeDelivery.id.desc()).offset(max(0, offset)).limit(max(1, min(limit, 100)))).all()
-    items = []
-    for delivery in deliveries:
-        notice = db.get(Notice, delivery.notice_id)
-        if notice and notice.school_id == school_id and notice.status != "cancelled":
-            items.append({"id": notice.id, "subject": notice.subject, "body": notice.body,
-                          "priority": notice.priority, "created_at": notice.created_at,
-                          "read": bool(delivery.read_at), "source": notice.source})
+    limit, offset = max(1, min(limit, 100)), max(0, offset)
+
+    def load():
+        deliveries = db.exec(select(NoticeDelivery).where(NoticeDelivery.school_id == school_id,
+            NoticeDelivery.recipient_type == "parent", NoticeDelivery.recipient_phone == phone,
+            NoticeDelivery.channel == "in_app").order_by(NoticeDelivery.id.desc()).offset(offset).limit(limit)).all()
+        items = []
+        for delivery in deliveries:
+            notice = db.get(Notice, delivery.notice_id)
+            if notice and notice.school_id == school_id and notice.status != "cancelled":
+                items.append({"id": notice.id, "subject": notice.subject, "body": notice.body,
+                              "priority": notice.priority, "created_at": notice.created_at,
+                              "read": bool(delivery.read_at), "source": notice.source})
+        return items
+
+    # The phone number is hashed so it never appears in a cache key.
+    owner = hashlib.sha256(phone.encode()).hexdigest()[:16]
+    items = cache.fetch("messages", school_id, f"{owner}:{limit}:{offset}", 3600, load)
     return {"messages": items, "limit": limit, "offset": offset}
 
 

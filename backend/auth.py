@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlmodel import Session
 
+from .services import metrics
 from .config import JWT_ALGORITHM, JWT_EXPIRY_DAYS, SECRET_KEY
 from .database import get_session
 
@@ -165,6 +166,13 @@ def _check_path_module(db, school_id: int, path: str):
 
 
 def school_module_enabled(db, school_id: int, module: str) -> bool:
+    """Cached feature lookup; writes to School or SchoolFeature invalidate it."""
+    from .services.cache import cache
+    return bool(cache.fetch("features", school_id, module, 24 * 3600,
+                            lambda: _load_school_module(db, school_id, module)))
+
+
+def _load_school_module(db, school_id: int, module: str) -> bool:
     """Return the effective school feature value (explicit override wins)."""
     from .models import School, SchoolFeature
     from sqlmodel import select
@@ -298,7 +306,10 @@ def require_role(*roles: str):
                 raise HTTPException(status_code=403, detail="No school scope on token")
             # Subscription enforcement must not depend on a verified Host header;
             # local/dev and native clients still carry a signed school scope.
+            request.state.school_id = int(token_school_id)
             _check_subscription(db, int(token_school_id), role, request.url.path)
+            if not payload.get("impersonated_by"):  # operator visits are not school activity
+                metrics.note_staff(int(token_school_id), role)
             if role == "admin":
                 _check_admin_page(db, payload, request)
             else:
@@ -307,6 +318,7 @@ def require_role(*roles: str):
             token_school_id = payload.get("school_id")
             if token_school_id is None:
                 raise HTTPException(status_code=403, detail="No school scope on token")
+            request.state.school_id = int(token_school_id)
             # Parent APIs must apply the same school feature entitlements as
             # the staff workspace; native clients cannot bypass this via Host.
             _check_path_module(db, int(token_school_id), request.url.path)

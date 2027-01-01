@@ -1,6 +1,9 @@
 """EduLink FastAPI entry point, dynamic tenant CORS and verified API-host gate."""
 from __future__ import annotations
 
+import asyncio
+import time
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlmodel import Session
@@ -10,9 +13,10 @@ from .database import create_db_and_tables, engine
 from .routers import (
     admin, admin_auth, analytics, attendance, bursar, communications, discipline,
     domains, grading, grading_profiles, mobile_builds, parent, parent_auth,
-    schools_public, staff_access, student_management, subscriptions, superadmin,
+    platform, schools_public, staff_access, student_management, subscriptions, superadmin,
     teacher, teacher_auth, teacher_management, timetable, uneb, uneb_management, web_bundles,
 )
+from .services import metrics, monitoring
 from .services.tenant_domains import enforce_host_tenancy, is_allowed_origin
 
 app = FastAPI(title="EduLink API")
@@ -50,6 +54,8 @@ app.include_router(mobile_builds.superadmin_router)
 app.include_router(mobile_builds.ci_router)
 app.include_router(web_bundles.router)
 app.include_router(superadmin.router)
+app.include_router(platform.router)
+app.include_router(platform.teacher_router)
 app.include_router(grading.router)
 app.include_router(uneb.router)
 
@@ -76,7 +82,7 @@ async def tenant_and_cors_gate(request: Request, call_next):
     except HTTPException as exc:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     except Exception:
-        if config.DOMAIN_TENANCY_ENFORCED and request.url.path not in {"/api/health"}:
+        if config.DOMAIN_TENANCY_ENFORCED and request.url.path not in {"/api/health", "/api/health/deep"}:
             return JSONResponse(status_code=503, content={"detail": "Tenant domain lookup unavailable"})
 
     if origin and request.method == "OPTIONS":
@@ -84,7 +90,7 @@ async def tenant_and_cors_gate(request: Request, call_next):
             return Response(status_code=403)
         response = Response(status_code=204)
     else:
-        response = await call_next(request)
+        response = await _measured(request, call_next, db_engine)
 
     if origin and origin_allowed:
         response.headers["Access-Control-Allow-Origin"] = origin
@@ -101,7 +107,7 @@ async def tenant_and_cors_gate(request: Request, call_next):
         vary = response.headers.get("Vary", "")
         response.headers["Vary"] = f"{vary}, Origin".strip(", ") if vary else "Origin"
 
-    if request.url.path != "/api/health":
+    if request.url.path not in {"/api/health", "/api/health/deep"}:
         raw_build = request.headers.get("x-client-build")
         if raw_build is not None:
             try:
@@ -151,6 +157,35 @@ async def tenant_and_cors_gate(request: Request, call_next):
     return response
 
 
+async def _measured(request: Request, call_next, db_engine):
+    """Time the request, count its queries and turn crashes into a quotable reference."""
+    counter = [0]
+    token = metrics.query_counter.set(counter)
+    started = time.perf_counter()
+    failure = None
+    try:
+        response = await call_next(request)
+    except Exception as error:
+        failure = error
+        response = Response(status_code=500)
+    finally:
+        metrics.query_counter.reset(token)
+    elapsed = (time.perf_counter() - started) * 1000
+    # The route template ("/results/{student_id}") keeps identifiers out of the log.
+    route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+    metrics.record(f"{request.method} {route}", response.status_code, elapsed, counter[0])
+    if response.status_code >= 500 and request.url.path != "/api/health/deep":
+        school_id = getattr(request.state, "school_id", None) or getattr(request.state, "resolved_school_id", None)
+        reference = await asyncio.to_thread(monitoring.record_error, db_engine, path=f"{request.method} {route}",
+                                            status_code=response.status_code, school_id=school_id, error=failure)
+        if failure is not None:
+            response = JSONResponse(status_code=500, content={
+                "detail": f"Something went wrong on our side. Reference: {reference}", "reference": reference})
+    if metrics.due():
+        await asyncio.to_thread(metrics.flush, db_engine)
+    return response
+
+
 @app.on_event("startup")
 def on_startup():
     if config.ENVIRONMENT == "development":
@@ -160,3 +195,15 @@ def on_startup():
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/health/deep")
+def health_deep(request: Request):
+    """For an outside uptime checker: says only whether the database answers."""
+    db_engine = getattr(request.app.state, "tenant_engine", engine)
+    try:
+        with Session(db_engine) as db:
+            ok = monitoring.database_check(db)["status"] != "down"
+    except Exception:
+        ok = False
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ok" if ok else "down"})

@@ -18,7 +18,7 @@ const KEY = "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l9-9M17 6l3 3"
 const GEAR = "M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"
 
 const PATHS = {
-  Schools: SCHOOL, "Mobile builds": PHONE, Subscriptions: CARD, "Grading console": SLIDERS,
+  Schools: SCHOOL, "Mobile builds": PHONE, Subscriptions: CARD, "Grading console": SLIDERS, Diagnostics: "M3 12h4l3-8 4 16 3-8h4",
   Dashboard: HOME, Students: USERS, Teachers: PERSON, Submissions: INBOX, Settings: GEAR,
   "Mobile apps": PHONE, Domains: GLOBE, Fees: CARD, Attendance: CHECK, Timetable: CALENDAR,
   Discipline: FLAG, Messages: CHAT, Analytics: CHART, UNEB: DOC, "Staff access": KEY,

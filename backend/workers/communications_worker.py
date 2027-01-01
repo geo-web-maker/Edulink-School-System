@@ -5,6 +5,7 @@ Example: python -m backend.workers.communications_worker
 import asyncio
 from sqlmodel import Session
 from ..database import engine
+from ..services.monitoring import heartbeat
 from ..services.notifications import due_notice_ids, dispatch_notice
 
 async def run_once() -> dict[str, int]:
@@ -16,6 +17,8 @@ async def run_once() -> dict[str, int]:
         sent += result.get("sent", 0)
         failed += result.get("failed", 0)
         processed += 1
+    with Session(engine) as db:
+        heartbeat(db, "communications", ok=not failed, detail=f"{failed} failed" if failed else "")
     return {"processed": processed, "sent": sent, "failed": failed}
 
 if __name__ == "__main__":

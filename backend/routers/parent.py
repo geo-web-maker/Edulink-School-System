@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from ..auth import require_role, scoped_school_id
 from ..database import get_session
 from ..services.clock import school_today
+from ..services.cache import cache
 from ..models import (ResultsRelease, School, Student, StudentMark, SubjectSubmission, NoticeDelivery, DisciplineEntry)
 from ..auth import school_module_enabled
 from ..services.grading_engine import band_for_percent, resolve_scheme_for_class
@@ -156,8 +157,18 @@ def get_results(
 ):
     school_id = scoped_school_id(payload)
     year = year or datetime.now().year
-    data = _compute_results(db, school_id, student_id, term, year, payload["sub"])
-    data["student"] = data["student"].model_dump()
+    # Ownership is checked on every request, never served from the cache.
+    student = db.get(Student, student_id)
+    if not student or student.school_id != school_id or student.parent_phone != payload["sub"]:
+        raise HTTPException(status_code=403)
+
+    def load():
+        data = _compute_results(db, school_id, student_id, term, year, payload["sub"])
+        data["student"] = data["student"].model_dump(exclude={"parent_phone"})
+        return data
+
+    data = cache.fetch("results", school_id, f"{student_id}:{term}:{year}", 4 * 3600, load)
+    data["student"] = {**data["student"], "parent_phone": payload["sub"]}
     return data
 
 

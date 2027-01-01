@@ -5,6 +5,11 @@ const school = { id: 7, name: "Alpha School", slug: "alpha", location: "Kampala"
 const preset = { id: 3, name: "UCE default", description: "", version: 1, data: { pass_mark: 50, outcome_type: "letter", rounding: { decimals: 0, method: "half_up" }, components: [{ name: "Exam", max_score: 100, weight_percent: 100, standalone: false }], bands: [{ label: "P", min_percent: 50, max_percent: 100 }, { label: "F", min_percent: 0, max_percent: 49.99 }] } }
 const routes = {
   "GET /api/superadmin/schools": { schools: [school] },
+  "GET /api/superadmin/schools/7/details": { details: null },
+  "GET /api/superadmin/databases": { databases: [{ id: 1, name: "Main database", purpose: "primary", status: "active", secret_name: "DATABASE_URL", school_count: 1, region: "" }] },
+  "GET /api/superadmin/diagnostics/system": { checks: [{ key: "database", label: "Database", status: "ok", detail: "Answered in 3 ms" }, { key: "sms", label: "SMS provider", status: "down", detail: "Unreachable" }], performance: { requests: 40, avg_ms: 25, error_rate: 0, routes: [{ route: "GET /api/parent/children", count: 40, avg_ms: 25, max_ms: 90, avg_queries: 6 }] } },
+  "GET /api/superadmin/diagnostics/schools": { schools: [{ id: 7, name: "Alpha School", issues: ["Low SMS credit"], last_staff_seen_at: null, sms_credits: 4 }] },
+  "GET /api/superadmin/diagnostics/events": { events: [{ id: 1, at: "2027-01-01T08:00:00Z", reference: "AB12CD34", school_name: "Alpha School", path: "GET /api/parent/children", message: "ValueError" }] },
   "GET /api/superadmin/grading/presets": { presets: [preset] },
   "GET /api/superadmin/schools/7/billing": { outstanding_ugx: 250000, invoices: [{ id: 5, number: "INV-5", period: "Term 1", amount_ugx: 250000, status: "due" }], payments: [], scheduled_payments: [] },
   "GET /api/superadmin/schools/7/subscription": { plan: "standard", access_end: "2099-01-01", grace_days: 7, features: { bursar: { enabled: true, description: "Fees" } } },
@@ -22,11 +27,12 @@ test("schools: search, enroll and manage", async ({ page }) => {
   await page.getByRole("button", { name: "Enroll school" }).click()
   const enroll = page.getByRole("dialog", { name: "Enroll school" })
   await enroll.getByLabel("School name").fill("Beta")
+  await enroll.getByLabel("District").fill("Wakiso")
   await enroll.getByLabel("School admin name").fill("Ann")
   await enroll.getByLabel("School admin phone").fill("+256700000000")
   await enroll.getByRole("button", { name: "Enroll school" }).click()
   await expect(page.getByText("Enrolled Beta")).toBeVisible()
-  expect(made(calls, "POST", "/api/superadmin/schools")[0].body.name).toBe("Beta")
+  expect(made(calls, "POST", "/api/superadmin/schools")[0].body).toMatchObject({ name: "Beta", district: "Wakiso" })
 
   await page.getByRole("button", { name: "Manage Alpha School" }).click()
   const panel = page.getByRole("dialog", { name: "Alpha School" })
@@ -76,6 +82,32 @@ test("grading: editor validates, previews, and reviews before applying", async (
   await expect(page.getByRole("button", { name: "Save preset" })).toBeDisabled()
 })
 
+test("school details are saved from the manage panel", async ({ page }) => {
+  const calls = await setup(page, "superadmin", { ...routes, "PUT /api/superadmin/schools/7/details": { details: {} } })
+  await page.goto(url("superadmin", "/schools"))
+  await page.getByRole("button", { name: "Manage Alpha School" }).click()
+  const panel = page.getByRole("dialog", { name: "Alpha School" })
+  await panel.getByLabel("District").fill("Kampala")
+  await panel.getByRole("button", { name: "Save details" }).click()
+  await expect(panel.getByText("Details saved.")).toBeVisible()
+  expect(made(calls, "PUT", "/api/superadmin/schools/7/details")[0].body).toMatchObject({ district: "Kampala", database_id: 1 })
+})
+
+test("diagnostics: system, schools, errors and databases", async ({ page }) => {
+  await setup(page, "superadmin", routes)
+  await page.goto(url("superadmin", "/diagnostics"))
+  await expect(page.getByRole("cell", { name: "Unreachable" })).toBeVisible()
+  await expect(page.getByText("GET /api/parent/children")).toBeVisible()
+  await page.getByRole("button", { name: "Schools", exact: true }).click()
+  await expect(page.getByText("Low SMS credit")).toBeVisible()
+  await page.getByRole("button", { name: "Errors" }).click()
+  await expect(page.getByText("AB12CD34")).toBeVisible()
+  await page.getByRole("button", { name: "Databases" }).click()
+  await expect(page.getByRole("cell", { name: "DATABASE_URL" })).toBeVisible()
+  await page.getByRole("button", { name: "Add database" }).click()
+  await expect(page.getByRole("dialog", { name: "Add database" })).toBeVisible()
+})
+
 test("mobile builds lists school names, and errors can be retried", async ({ page }) => {
   let fail = true
   await setup(page, "superadmin", { ...routes, "GET /api/superadmin/mobile-builds": () => (fail ? { status: 500, body: { detail: "Build service down" } } : routes["GET /api/superadmin/mobile-builds"]) })
@@ -88,7 +120,7 @@ test("mobile builds lists school names, and errors can be retried", async ({ pag
 
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 } })
-  for (const path of ["/schools", "/subscriptions", "/grading", "/mobile-builds"]) {
+  for (const path of ["/schools", "/subscriptions", "/grading", "/mobile-builds", "/diagnostics"]) {
     test(`${path} fits the screen with icon-only tabs and a status ring`, async ({ page }) => {
       await setup(page, "superadmin", routes)
       await page.goto(url("superadmin", path))

@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..database import engine
+from ..services.monitoring import heartbeat
 from ..models import School, Teacher, SubscriptionNoticeLog
 from ..services.sms import send_sms
 from ..services.clock import school_today
@@ -107,6 +108,8 @@ async def run_once(today: date | None = None) -> dict[str, int]:
                 sent += 1
             else:
                 failed += 1
+    with Session(engine) as db:
+        heartbeat(db, "subscription_notices", ok=not failed, detail=f"{failed} failed" if failed else "")
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 

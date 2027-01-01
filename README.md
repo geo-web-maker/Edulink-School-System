@@ -204,6 +204,7 @@ Example cron schedule (set the host's timezone as shown):
 CRON_TZ=Africa/Kampala
 * * * * * cd /srv/edulink && set -a && . /etc/edulink/edulink.env && set +a && .venv/bin/python -m backend.workers.communications_worker
 0 8 * * * cd /srv/edulink && set -a && . /etc/edulink/edulink.env && set +a && .venv/bin/python -m backend.workers.subscription_notices_worker
+*/5 * * * * cd /srv/edulink && set -a && . /etc/edulink/edulink.env && set +a && .venv/bin/python -m backend.workers.monitor_worker
 ```
 
 Keep `/etc/edulink/edulink.env` outside the repository with mode `0600`; it
@@ -267,3 +268,32 @@ Important source-level limits are intentionally retained:
 
 Phase 0, Phase 1, Phase 2 and module release gates remain **pending owner
 verification**. Source checks passing is not a production release approval.
+
+## Monitoring and caching
+
+Deploy order:
+
+1. `pip install -r backend/requirements.txt` (adds `redis`).
+2. Run `alembic upgrade head` the same way you run it now (migration `0008_platform_monitoring`).
+3. Deploy the API, then the superadmin and teacher apps.
+4. On Render, create a Key Value store in the API's region, set `maxmemory-policy` to `allkeys-lru`,
+   and put its internal URL in `REDIS_URL`. Without it the API keeps a small cache in its own memory.
+5. Run `python -m backend.workers.monitor_worker` every five minutes. It texts superadmin phones when a
+   check is down and prunes error records after 60 days and request totals after 90.
+6. Point an outside uptime checker at `/api/health/deep`. The server cannot report that it is down itself.
+
+The workers must run for their health rows to be green.
+
+Settings: `REDIS_URL` (optional), `CACHE_ENABLED` (default true), `SMS_CREDIT_LOW` (default 50).
+
+What is cached: school branding, feature switches, published results, parent messages, the teacher
+timetable, teacher class lists, admin dashboard totals, and the analytics summary and term trend. Fee balances, payments and subscription status are
+always read from the database. Writes through the app clear the affected entries. If you edit the
+database by hand, flush the cache afterwards.
+
+Limits:
+- Unsynced writes are what each teacher's device last managed to report. A device that stays offline
+  cannot report.
+- The database list is a record. The API still uses the one database in `DATABASE_URL`.
+- Response times are kept as averages and slowest values, not percentiles.
+- With more than one API process and no `REDIS_URL`, a change can take until expiry to show on the others.

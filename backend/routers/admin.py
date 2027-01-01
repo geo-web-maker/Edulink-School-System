@@ -9,10 +9,12 @@ from datetime import datetime
 import re
 from typing import Optional
 
+from sqlalchemy import func
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from ..services.cache import cache
 from ..auth import require_role, scoped_school_id
 from ..database import get_session
 from ..models import (
@@ -36,8 +38,11 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 @router.get("/dashboard")
 def dashboard(payload=Depends(require_role("admin")), db: Session = Depends(get_session)):
     school_id = scoped_school_id(payload)
-    student_count = len(db.exec(select(Student).where(Student.school_id == school_id)).all())
-    teacher_count = len(db.exec(select(Teacher).where(Teacher.school_id == school_id)).all())
+    totals = cache.fetch("dashboard", school_id, "totals", 300, lambda: {
+        "students": db.exec(select(func.count()).select_from(Student).where(Student.school_id == school_id)).one(),
+        "teachers": db.exec(select(func.count()).select_from(Teacher).where(Teacher.school_id == school_id)).one(),
+    })
+    student_count, teacher_count = totals["students"], totals["teachers"]
     pending = db.exec(
         select(SubjectSubmission).where(
             SubjectSubmission.school_id == school_id, SubjectSubmission.status == "submitted"

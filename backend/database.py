@@ -5,6 +5,7 @@ in the codebase should construct a connection.
 """
 from sqlmodel import SQLModel, Session, create_engine
 from .config import DATABASE_URL
+from .services import cache as _cache  # noqa: F401  (registers invalidation in every process)
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, echo=False, connect_args=connect_args)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from datetime import datetime
 import logging
@@ -18,7 +19,7 @@ from .routers import (
     platform, schools_public, staff_access, student_management, subscriptions, superadmin,
     teacher, teacher_auth, teacher_management, timetable, uneb, uneb_management, web_bundles,
 )
-from .services import metrics, monitoring
+from .services import metrics, monitoring, school_db
 from .services.tenant_domains import enforce_host_tenancy, is_allowed_origin
 
 app = FastAPI(title="EduLink API")
@@ -213,6 +214,8 @@ def on_startup():
         if config.AUTO_MIGRATE:
             from .services.migrate import ensure_schema
             ensure_schema(engine)
+            # In the background: a slow or broken school must not delay the API.
+            threading.Thread(target=school_db.prepare_all, args=(engine,), daemon=True).start()
     elif config.ENVIRONMENT == "development":
         create_db_and_tables()
 

@@ -278,6 +278,7 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
     teacher_counts = dict(school_db.across_schools(db, select(Teacher.school_id, func.count()).group_by(Teacher.school_id)))
     with_admin = set(school_db.across_schools(db, select(Teacher.school_id).where(Teacher.is_admin.is_(True))))
     databases = {row.school_id: row for row in db.exec(select(SchoolDatabase)).all()}
+    unreachable = {item["school_id"] for item in school_db.database_status(db) if not item["ok"]}
     keys = {row.school_id: row for row in db.exec(select(SchoolSigningKey)).all()}
     for s in schools:
         student_count = student_counts.get(s.id, 0)
@@ -289,8 +290,10 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
             "district": districts.get(s.id, ""),
             "database_name": databases[s.id].name if s.id in databases else None,
             "database_host": databases[s.id].identity if s.id in databases else None,
-            "student_count": student_count,
-            "teacher_count": teacher_count,
+            # Unknown, not zero, when the school's database does not answer.
+            "student_count": None if s.id in unreachable else student_count,
+            "teacher_count": None if s.id in unreachable else teacher_count,
+            "database_ok": s.id not in unreachable,
             "has_admin": has_admin,
             "mobile_signing_key_ready": signing_key is not None,
             "mobile_signing_certificate_fingerprint": signing_key.certificate_fingerprint if signing_key else None,

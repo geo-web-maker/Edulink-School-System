@@ -16,7 +16,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, delete, select
 
 from .. import config
-from .school_db import across_schools
+from .school_db import across_schools, database_status
 from ..models import (DeviceSyncStatus, Heartbeat, MobileBuild, Notice, NoticeDelivery, ReportJob, RequestStat, School,
                       SchoolActivity, SchoolDomain, Student, SuperadminAccount, SystemEvent, Teacher)
 from .cache import cache
@@ -149,6 +149,16 @@ def system_health(db: Session) -> list[dict]:
 
     checks.append(queue_check(db))
 
+    names = dict(db.exec(select(School.id, School.name)).all())
+    for item in database_status(db):
+        if not item["ok"]:
+            state, detail = "down", f"Cannot be reached ({item['error']})"
+        else:
+            size = f", {item['size'] / 1_048_576:.0f} MB" if item["size"] is not None else ""
+            state, detail = ("warning" if item["ms"] > 2000 else "ok"), f"{item['name']}: {item['ms']} ms{size}"
+        checks.append(_check(f"database:{item['school_id']}",
+                             f"Database: {names.get(item['school_id'], item['school_id'])}", state, detail))
+
     checks.append(_check("storage", "File storage", "ok" if storage_ready() else "warning",
                          "Configured" if storage_ready() else "Not configured"))
 
@@ -208,6 +218,7 @@ def school_health(db: Session) -> list[dict]:
                      .group_by(Teacher.school_id))
     activity = {row.school_id: row for row in db.exec(select(SchoolActivity)).all()}
 
+    unreachable = {item["school_id"] for item in database_status(db) if not item["ok"]}
     today = datetime.utcnow().date()
     out = []
     for school in db.exec(select(School).order_by(School.name)).all():
@@ -223,6 +234,8 @@ def school_health(db: Session) -> list[dict]:
                  "classes_added": bool(classes.get(school.id)),
                  "students_imported": bool(students.get(school.id))}
         issues = []
+        if school.id in unreachable:
+            issues.append("Database unreachable")
         if school.status == "suspended":
             issues.append("Suspended")
         if days_left is not None and days_left < 0:
@@ -237,7 +250,7 @@ def school_health(db: Session) -> list[dict]:
             issues.append(f"{unsynced[school.id]} unsynced writes")
         if unverified.get(school.id):
             issues.append("Domain not verified")
-        if not all(setup.values()):
+        if school.id not in unreachable and not all(setup.values()):
             issues.append("Setup not finished")
         out.append({"id": school.id, "name": school.name,
                     "last_staff_seen_at": seen.staff_last_seen_at if seen else None,

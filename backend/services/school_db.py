@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from alembic.config import Config
@@ -39,7 +41,8 @@ CENTRAL_TABLES = frozenset(model.__tablename__ for model in (
 _OTP_TABLE = models.OTPStore.__tablename__
 
 _engines: dict[int, tuple[str, object]] = {}
-_lock = threading.Lock()
+_lock = threading.Lock()  # guards _locks only
+_locks: dict[int, threading.Lock] = {}  # one per school: a slow one holds up no other
 
 
 def _tables(mapper, clause) -> set[str]:
@@ -106,12 +109,18 @@ def _connect(url: str):
 def engine_for(row: SchoolDatabase):
     """Cached engine for a saved connection, its tables brought up to date once."""
     with _lock:
+        lock = _locks.setdefault(row.school_id, threading.Lock())
+    with lock:
         cached = _engines.get(row.school_id)
         if cached and cached[0] == row.encrypted_url:
             return cached[1]
         url = decrypt_secret_bundle(row.school_id, row.encrypted_url)["url"]
         engine = _connect(url)
-        prepare_schema(engine)
+        try:
+            prepare_schema(engine)
+        except Exception:
+            engine.dispose()
+            raise
         if cached:
             cached[1].dispose()
         _engines[row.school_id] = (row.encrypted_url, engine)
@@ -238,8 +247,13 @@ def school_sessions(db: Session):
 def across_schools(db: Session, query) -> list:
     """Run one query in every database and join the rows."""
     rows = []
-    for _, session in school_sessions(db):
-        rows.extend(session.exec(query).all())
+    for school_id, session in school_sessions(db):
+        try:
+            rows.extend(session.exec(query).all())
+        except Exception as error:
+            if school_id is None:
+                raise  # the central database failing is not something to hide
+            log.error("School %s database query failed: %s", school_id, type(error).__name__)
     return rows
 
 
@@ -248,3 +262,46 @@ def open_school_session(central, school_id: int) -> RoutedSession:
     session = RoutedSession(central)
     session.info["school_id"] = school_id
     return session
+
+
+def _saved(central) -> list[SchoolDatabase]:
+    with Session(central) as session:
+        return list(session.exec(select(SchoolDatabase)).all())
+
+
+def _probe(row: SchoolDatabase) -> dict:
+    """Whether one school database answers, how fast and how big it is."""
+    started = time.perf_counter()
+    try:
+        engine = engine_for(row)
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+            elapsed = round((time.perf_counter() - started) * 1000)
+            size = (connection.execute(text("SELECT pg_database_size(current_database())")).scalar()
+                    if engine.dialect.name == "postgresql" else None)
+        return {"school_id": row.school_id, "name": row.name, "ok": True, "ms": elapsed, "size": size, "error": ""}
+    except Exception as error:  # the message could contain the address
+        return {"school_id": row.school_id, "name": row.name, "ok": False, "ms": None, "size": None,
+                "error": type(error).__name__}
+
+
+def database_status(db: Session) -> list[dict]:
+    rows = _saved(db.get_bind())
+    if not rows:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(_probe, rows))
+
+
+def prepare_all(central) -> None:
+    """Bring every school database up to date. A failure is logged and recorded
+    for the operator, and the other schools carry on."""
+    for status in (_probe(row) for row in _saved(central)):
+        if status["ok"]:
+            continue
+        log.error("School %s database is not ready: %s", status["school_id"], status["error"])
+        with Session(central) as session:
+            session.add(models.SystemEvent(level="error", source="school_database",
+                                           school_id=status["school_id"],
+                                           message=f"Database not ready: {status['error']}"))
+            session.commit()

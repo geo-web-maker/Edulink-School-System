@@ -202,7 +202,7 @@ function ManagePanel({ school, onClose, onChanged }) {
     <SidePanel title={school.name} onClose={onClose}>
       <Card title="Overview">
         <div className="row"><Badge tone={status.tone}>{status.label}</Badge><span className="muted">{titleCase(school.plan || "basic_trial")} · until {shortDate(school.access_end)}</span></div>
-        <span className="muted">{school.student_count} students · {school.teacher_count} teachers</span>
+        <span className="muted">{school.database_ok === false ? "Its database cannot be reached." : `${school.student_count} students · ${school.teacher_count} teachers`}</span>
         <span className="muted">Slug: <code>{school.slug}</code></span>
         <label className="row">
           <input type="checkbox" checked={editing} onChange={(e) => { setEditing(e.target.checked); setLink("") }} />
@@ -277,6 +277,18 @@ function BrandingForm({ school, onSave, onSaved }) {
   )
 }
 
+/** Figures across every school's database. */
+function Totals({ schools }) {
+  const sum = (key) => schools.reduce((total, s) => total + (s[key] || 0), 0)
+  const down = schools.filter((s) => s.database_ok === false).length
+  return (
+    <p className="muted" role="status">
+      {schools.length} schools · {sum("student_count")} students · {sum("teacher_count")} teachers
+      {down > 0 && <span className="auth-error"> · {down} database{down === 1 ? "" : "s"} unreachable, not counted</span>}
+    </p>
+  )
+}
+
 export default function SuperadminSchools() {
   const schools = useLoad(() => api("/api/superadmin/schools").then((d) => d.schools), [])
   const [search, setSearch] = useState("")
@@ -295,6 +307,7 @@ export default function SuperadminSchools() {
       action={{ label: "Enroll school", onClick: () => setEnrolling(true) }}
     >
       {message && <p className="notice" role="status">{message}</p>}
+      {schools.data?.length > 0 && <Totals schools={schools.data} />}
       <DataList
         label="Schools" rows={rows} error={schools.error} onRetry={schools.reload}
         emptyTitle={schools.data?.length ? "No schools match" : "No schools yet"}
@@ -303,7 +316,7 @@ export default function SuperadminSchools() {
         columns={[
           { key: "name", label: "School" },
           { key: "level", label: "Level", render: (s) => cycles(s) || titleCase(s.level) },
-          { key: "student_count", label: "Students" },
+          { key: "student_count", label: "Students", render: (s) => s.student_count ?? "—" },
           { key: "plan", label: "Plan", render: (s) => titleCase(s.plan || "basic_trial") },
           { key: "status", label: "Status", render: (s) => { const st = subscriptionSummary(s); return <Badge tone={st.tone}>{st.label}</Badge> } },
         ]}

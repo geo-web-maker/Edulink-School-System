@@ -136,8 +136,14 @@ def _apply(engine, config: Config) -> str:
     current = _current(engine)
     existing = set(inspect(engine).get_table_names())
     changed = False
+    # The database can name a revision this code has no file for (it was once
+    # migrated by other code). Alembic cannot upgrade or stamp from that.
+    unknown = current - {revision.revision for revision in script.walk_revisions()}
+    if unknown:
+        log.warning("Database records unknown migration %s; checking the schema and replacing it",
+                    ", ".join(sorted(unknown)))
 
-    if current != heads and (current or not existing - {"alembic_version"}):
+    if not unknown and current != heads and (current or not existing - {"alembic_version"}):
         log.info("Migrating database from %s to %s", ", ".join(current) or "empty", ", ".join(heads))
         try:
             command.upgrade(config, "head")
@@ -162,7 +168,7 @@ def _apply(engine, config: Config) -> str:
         _add_missing_indexes(engine, script)
         changed = True
     if not versioned:
-        command.stamp(config, "head")
+        command.stamp(config, "head", **({"purge": True} if unknown else {}))
     log.info("Database schema %s", "updated" if changed else "is up to date")
     return "updated" if changed else "up to date"
 

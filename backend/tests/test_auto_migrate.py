@@ -51,3 +51,13 @@ def test_an_older_versioned_database_is_migrated(engine, alembic_calls):
         connection.execute(text("INSERT INTO alembic_version VALUES ('0007_subscription_expiry_notices')"))
     migrate.ensure_schema(engine)
     assert alembic_calls[0] == ("upgrade", "head")
+
+
+def test_a_revision_this_code_does_not_have_is_replaced(engine, monkeypatch):
+    monkeypatch.setattr("backend.config.DATABASE_URL", str(engine.url))
+    SQLModel.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
+        connection.execute(text("INSERT INTO alembic_version VALUES ('49d0fd666ecf')"))
+    migrate.ensure_schema(engine)
+    assert migrate._current(engine) == {"0008_platform_monitoring"}

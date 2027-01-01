@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { createElement, useCallback, useEffect, useRef, useState } from "react"
 import { errorMessage } from "./logic/format.js"
 
 /** Load data when deps change. Pass a null loader to stay idle. Late responses are ignored. */
@@ -44,7 +44,11 @@ export function useAction() {
       setBusy(false)
     }
   }
-  const notice = message && <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "auth-error" : "notice"}>{message.text}</p>
+  // createElement, not JSX: Vite only parses JSX in .jsx files.
+  const notice = message && createElement("p", {
+    role: message.tone === "error" ? "alert" : "status",
+    className: message.tone === "error" ? "auth-error" : "notice",
+  }, message.text)
   return { busy, run, notice }
 }
 

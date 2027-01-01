@@ -10,11 +10,12 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import config
-from ..auth import scoped_school_id, require_owner
+from ..auth import require_owner, require_superadmin, scoped_school_id
 from ..database import get_session
 from ..models import School, SchoolDomain
 
 router = APIRouter(prefix="/api/admin/domains", tags=["school-domains"])
+superadmin_router = APIRouter(prefix="/api/superadmin/schools/{school_id}/domains", tags=["school-domains"])
 KINDS = ("api", "parent", "teacher", "admin")
 _DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
@@ -44,12 +45,9 @@ def _dns_records(root_domain: str, token: str) -> dict:
     }
 
 
-@router.get("")
-def list_domains(payload=Depends(require_owner()), db: Session = Depends(get_session)):
-    school_id = scoped_school_id(payload)
+def _status(school_id: int, db: Session) -> dict:
     rows = db.exec(select(SchoolDomain).where(SchoolDomain.school_id == school_id)).all()
     if not rows:
-        from ..models import School
         school = db.get(School, school_id)
         root = f"{school.slug}.{config.OWNER_DOMAIN}" if school else config.OWNER_DOMAIN
         return {
@@ -65,9 +63,7 @@ def list_domains(payload=Depends(require_owner()), db: Session = Depends(get_ses
     }
 
 
-@router.post("", status_code=201)
-def request_domains(data: DomainRequest, payload=Depends(require_owner()), db: Session = Depends(get_session)):
-    school_id = scoped_school_id(payload)
+def _request(school_id: int, data: DomainRequest, db: Session) -> dict:
     school = db.get(School, school_id)
     if not school:
         raise HTTPException(status_code=404, detail="School not found")
@@ -84,6 +80,10 @@ def request_domains(data: DomainRequest, payload=Depends(require_owner()), db: S
             "note": "EduLink-managed fallback domains are resolved automatically; no DNS setup is required from the school.",
         }
     root = _normalize_domain(data.root_domain)
+    taken = db.exec(select(SchoolDomain).where(SchoolDomain.school_id != school_id,
+        SchoolDomain.domain.in_([f"{kind}.{root}" for kind in KINDS]))).first()
+    if taken:
+        raise HTTPException(status_code=409, detail="That domain is already connected to another school")
     token = secrets.token_urlsafe(32)
     for row in existing:
         db.delete(row)
@@ -100,9 +100,7 @@ def request_domains(data: DomainRequest, payload=Depends(require_owner()), db: S
     return {"status": "pending_dns", "root_domain": root, "dns_records": _dns_records(root, token)}
 
 
-@router.post("/verify")
-def verify_domains(payload=Depends(require_owner()), db: Session = Depends(get_session)):
-    school_id = scoped_school_id(payload)
+def _verify(school_id: int, db: Session) -> dict:
     rows = db.exec(select(SchoolDomain).where(SchoolDomain.school_id == school_id)).all()
     if len(rows) != 4:
         raise HTTPException(status_code=409, detail="Request the four school domains before verification")
@@ -137,3 +135,45 @@ def verify_domains(payload=Depends(require_owner()), db: Session = Depends(get_s
         db.add(row)
     db.commit()
     return {"status": "verified", "verified_at": verified_at, "domains": [row.domain for row in rows]}
+
+
+# -- The school owner, from the admin app -------------------------------------
+
+@router.get("")
+def list_domains(payload=Depends(require_owner()), db: Session = Depends(get_session)):
+    return _status(scoped_school_id(payload), db)
+
+
+@router.post("", status_code=201)
+def request_domains(data: DomainRequest, payload=Depends(require_owner()), db: Session = Depends(get_session)):
+    return _request(scoped_school_id(payload), data, db)
+
+
+@router.post("/verify")
+def verify_domains(payload=Depends(require_owner()), db: Session = Depends(get_session)):
+    return _verify(scoped_school_id(payload), db)
+
+
+# -- The platform operator, from superadmin -----------------------------------
+# Needed before a new school has any address of its own to sign in on.
+
+def _existing_school(school_id: int, db: Session) -> int:
+    if not db.get(School, school_id):
+        raise HTTPException(status_code=404, detail="School not found")
+    return school_id
+
+
+@superadmin_router.get("")
+def operator_list(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    return _status(_existing_school(school_id, db), db)
+
+
+@superadmin_router.post("", status_code=201)
+def operator_request(school_id: int, data: DomainRequest, payload=Depends(require_superadmin),
+                     db: Session = Depends(get_session)):
+    return _request(_existing_school(school_id, db), data, db)
+
+
+@superadmin_router.post("/verify")
+def operator_verify(school_id: int, payload=Depends(require_superadmin), db: Session = Depends(get_session)):
+    return _verify(_existing_school(school_id, db), db)

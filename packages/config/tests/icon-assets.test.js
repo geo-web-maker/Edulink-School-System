@@ -58,3 +58,17 @@ test("Parent Capacitor asset generation is pinned and available as a workspace s
   assert.equal(parentPackage.scripts["assets:android"], "capacitor-assets generate --android")
   assert.equal(rootPackage.scripts["assets:parent:android"], "npm run assets:android --workspace=@edulink/parent")
 })
+
+test("a school domain takes priority over VITE_API_URL, hosting addresses do not", () => {
+  const before = globalThis.location
+  const apiFor = (hostname) => {
+    globalThis.location = { hostname }
+    return getEnvironmentConfig("admin", { VITE_API_URL: "https://shared.example.test" }).apiBaseUrl
+  }
+  try {
+    assert.equal(apiFor("admin.greenhill.sc.ug"), "https://api.greenhill.sc.ug")
+    assert.equal(apiFor("admin.vercel.app"), "https://shared.example.test")
+  } finally {
+    globalThis.location = before
+  }
+})

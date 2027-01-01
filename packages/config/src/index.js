@@ -16,6 +16,8 @@ export function getRoleConfig(role) {
 export function deriveApiBaseUrl(hostname = globalThis.location?.hostname || "") {
   const host = String(hostname).trim().toLowerCase().replace(/\.$/, "")
   if (!host || host === "localhost" || host === "127.0.0.1") return ""
+  // Hosting providers' own addresses are never school domains.
+  if (host.endsWith(".vercel.app") || host.endsWith(".onrender.com")) return ""
   const labels = host.split(".")
   if (labels.length >= 3 && ["parent", "teacher", "admin", "superadmin"].includes(labels[0])) {
     return `https://api.${labels.slice(1).join(".")}`
@@ -30,7 +32,9 @@ export function getEnvironmentConfig(role, env = (typeof import.meta.env !== "un
     // Production bundles are school-neutral. A web app derives the API host
     // from its own verified role domain; a native app replaces this value with
     // the immutable config stored by the Android shell before React mounts.
-    apiBaseUrl: env.VITE_API_URL || deriveApiBaseUrl(),
+    // A school's own domain wins, so one deployment can serve those schools and
+    // still use VITE_API_URL on its shared address.
+    apiBaseUrl: (role === "superadmin" ? "" : deriveApiBaseUrl()) || env.VITE_API_URL || deriveApiBaseUrl(),
     schoolSlug: env.VITE_SCHOOL_SLUG || "",
     adminAppUrl: env.VITE_ADMIN_APP_URL || "/",
     nativeCode: Number(env.VITE_CLIENT_BUILD || 0),

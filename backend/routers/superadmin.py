@@ -32,7 +32,7 @@ from sqlmodel import Session, select, update
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
+from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationGrant, School, SchoolDomain, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
 from .platform import primary_database
 from ..services.cloudinary_upload import upload_logo
 from ..services.branding import normalize_hex_color
@@ -437,7 +437,11 @@ def impersonate_school_admin(school_id: int, payload=Depends(require_superadmin)
     )
     db.add(grant)
     db.commit()
+    # A school with its own verified admin domain is opened there.
+    domain = db.exec(select(SchoolDomain).where(SchoolDomain.school_id == school_id, SchoolDomain.kind == "admin",
+        SchoolDomain.verified_at.is_not(None)).order_by(SchoolDomain.id.desc())).first()
     return {
+        "admin_app_url": f"https://{domain.domain}" if domain else None,
         "handoff_code": handoff_code,
         "school_name": school.name,
         "admin_name": admin.name,

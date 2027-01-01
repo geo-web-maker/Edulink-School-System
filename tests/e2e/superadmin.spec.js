@@ -6,6 +6,7 @@ const preset = { id: 3, name: "UCE default", description: "", version: 1, data: 
 const routes = {
   "GET /api/superadmin/schools": { schools: [school] },
   "GET /api/superadmin/schools/7/details": { details: null },
+  "GET /api/superadmin/schools/7/domains": { items: [], status: "using_edulink_domain" },
   "GET /api/superadmin/databases": { databases: [{ id: 1, name: "Main database", purpose: "primary", status: "active", secret_name: "DATABASE_URL", school_count: 1, region: "" }] },
   "GET /api/superadmin/diagnostics/system": { checks: [{ key: "database", label: "Database", status: "ok", detail: "Answered in 3 ms" }, { key: "sms", label: "SMS provider", status: "down", detail: "Unreachable" }], performance: { requests: 40, avg_ms: 25, error_rate: 0, routes: [{ route: "GET /api/parent/children", count: 40, avg_ms: 25, max_ms: 90, avg_queries: 6 }] } },
   "GET /api/superadmin/diagnostics/schools": { schools: [{ id: 7, name: "Alpha School", issues: ["Low SMS credit"], last_staff_seen_at: null, sms_credits: 4 }] },
@@ -106,6 +107,17 @@ test("diagnostics: system, schools, errors and databases", async ({ page }) => {
   await expect(page.getByRole("cell", { name: "DATABASE_URL" })).toBeVisible()
   await page.getByRole("button", { name: "Add database" }).click()
   await expect(page.getByRole("dialog", { name: "Add database" })).toBeVisible()
+})
+
+test("a school domain is added from the manage panel", async ({ page }) => {
+  const calls = await setup(page, "superadmin", { ...routes, "POST /api/superadmin/schools/7/domains": { status: "pending_dns" } })
+  await page.goto(url("superadmin", "/schools"))
+  await page.getByRole("button", { name: "Manage Alpha School" }).click()
+  const panel = page.getByRole("dialog", { name: "Alpha School" })
+  await panel.getByLabel("School domain").fill("alpha.sc.ug")
+  await panel.getByRole("button", { name: "Save domain" }).click()
+  await expect.poll(() => made(calls, "POST", "/api/superadmin/schools/7/domains").length).toBe(1)
+  expect(made(calls, "POST", "/api/superadmin/schools/7/domains")[0].body).toEqual({ root_domain: "alpha.sc.ug" })
 })
 
 test("mobile builds lists school names, and errors can be retried", async ({ page }) => {

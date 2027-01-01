@@ -166,3 +166,31 @@ def test_queue_check_warns_about_old_jobs(db_session, world):
     db_session.add(ReportJob(school_id=world["school_a"].id, kind="school", created_at="2000-01-01T00:00:00Z"))
     db_session.commit()
     assert monitoring.queue_check(db_session)["status"] == "warning"
+
+
+def test_view_as_admin_uses_the_schools_verified_admin_domain(client, tokens, world, db_session):
+    from backend.models import SchoolDomain
+    path = f"/api/superadmin/schools/{world['school_a'].id}/impersonate"
+    headers = bearer(tokens["superadmin"])
+    assert client.post(path, headers=headers).json()["admin_app_url"] is None
+    domain = SchoolDomain(school_id=world["school_a"].id, domain="admin.alpha.sc.ug", kind="admin",
+                          root_domain="alpha.sc.ug", verification_token="t")
+    db_session.add(domain)
+    db_session.commit()
+    assert client.post(path, headers=headers).json()["admin_app_url"] is None  # not verified yet
+    domain.verified_at = "2027-01-01T00:00:00"
+    db_session.add(domain)
+    db_session.commit()
+    assert client.post(path, headers=headers).json()["admin_app_url"] == "https://admin.alpha.sc.ug"
+
+
+def test_operator_manages_school_domains(client, tokens, world):
+    path = f"/api/superadmin/schools/{world['school_a'].id}/domains"
+    headers = bearer(tokens["superadmin"])
+    assert client.get(path, headers=bearer(tokens["admin_a"])).status_code == 403
+    assert client.get(path, headers=headers).json()["items"] == []
+    saved = client.post(path, headers=headers, json={"root_domain": "alpha.sc.ug"})
+    assert saved.status_code == 201
+    assert len(saved.json()["dns_records"]["cnames"]) == 4
+    other = f"/api/superadmin/schools/{world['school_b'].id}/domains"
+    assert client.post(other, headers=headers, json={"root_domain": "alpha.sc.ug"}).status_code == 409

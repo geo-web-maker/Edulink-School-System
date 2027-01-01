@@ -38,6 +38,60 @@ function DetailsCard({ school, onChanged }) {
   )
 }
 
+function DomainsCard({ school }) {
+  const path = `/api/superadmin/schools/${school.id}/domains`
+  const data = useLoad(() => api(path), [school.id])
+  const action = useAction()
+  const [root, setRoot] = useState("")
+  const records = data.data?.dns_records
+
+  const save = (event) => {
+    event.preventDefault()
+    const value = root.trim()
+    if (!value) return
+    // Replacing a domain discards its verification.
+    if (data.data?.items?.length && !window.confirm("Replace the current domain? It will need verifying again.")) return
+    action.run(async () => {
+      await api(path, { method: "POST", body: JSON.stringify({ root_domain: value }) })
+      setRoot("")
+      await data.reload()
+    }, "Add the records below in the school's DNS settings, then verify.")
+  }
+
+  const verify = () => action.run(async () => {
+    const result = await api(`${path}/verify`, { method: "POST" })
+    if (result.status !== "verified") throw new Error(`Still waiting for: ${(result.missing_records || []).join(", ")}`)
+    await data.reload()
+  }, "Domain verified.")
+
+  return (
+    <Card title="Domains">
+      {data.error && <p className="auth-error" role="alert">{data.error}</p>}
+      {data.data && (
+        <span className="muted">
+          {data.data.items?.length ? `${data.data.items[0].root_domain}: ${data.data.status === "verified" ? "verified" : "waiting for DNS"}` : "No domain of its own yet."}
+        </span>
+      )}
+      <form className="form" onSubmit={save}>
+        <label className="field"><span>School domain</span><input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="greenhill.sc.ug" /></label>
+        <button type="submit" className="btn" disabled={action.busy || !data.data || !root.trim()}>Save domain</button>
+      </form>
+      {records && (
+        <>
+          <DataList label="DNS records" rows={[...records.cnames, records.txt]} rowKey={(r) => r.name}
+            columns={[
+              { key: "type", label: "Type" },
+              { key: "name", label: "Name", render: (r) => <span className="mono">{r.name}</span> },
+              { key: "value", label: "Value", render: (r) => <span className="mono">{r.value}</span> },
+            ]} />
+          {data.data.status !== "verified" && <button type="button" className="btn" disabled={action.busy} onClick={verify}>Verify DNS records</button>}
+        </>
+      )}
+      {action.notice}
+    </Card>
+  )
+}
+
 function EnrollPanel({ onClose, onEnrolled }) {
   const presets = useLoad(() => api("/api/superadmin/grading/presets").then((d) => d.presets), [])
   const submit = async (values) => {
@@ -90,7 +144,11 @@ function ManagePanel({ school, onClose, onChanged }) {
 
   const viewAsAdmin = () => action.run(async () => {
     const session = await impersonateSchool(school.id)
-    window.location.assign(handoffUrl(session.adminAppUrl, school, session.handoff_code, window.location.origin))
+    // The school's own admin domain when it has one, otherwise the shared admin app.
+    const target = session.admin_app_url || session.adminAppUrl
+    // Without an address the link would point back at this app and silently return to Schools.
+    if (!target || target === "/") throw new Error("This school has no verified admin domain, and VITE_ADMIN_APP_URL is not set for the shared admin app.")
+    window.location.assign(handoffUrl(target, school, session.handoff_code, window.location.origin))
   })
 
   const saveBranding = async (values) => {
@@ -114,6 +172,8 @@ function ManagePanel({ school, onClose, onChanged }) {
       </Card>
 
       <DetailsCard school={school} onChanged={onChanged} />
+
+      <DomainsCard school={school} />
 
       <Card title="Branding">
         {school.logo_url && <img src={school.logo_url} alt={`${school.name} logo`} style={{ height: 48, alignSelf: "flex-start" }} />}

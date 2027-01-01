@@ -60,4 +60,4 @@ def test_a_revision_this_code_does_not_have_is_replaced(engine, monkeypatch):
         connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
         connection.execute(text("INSERT INTO alembic_version VALUES ('49d0fd666ecf')"))
     migrate.ensure_schema(engine)
-    assert migrate._current(engine) == {"0009_impersonation_audit"}
+    assert migrate._current(engine) == {"0010_school_databases"}

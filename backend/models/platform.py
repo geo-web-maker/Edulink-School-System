@@ -90,3 +90,13 @@ class Heartbeat(SQLModel, table=True):
     last_run_at: str = Field(default_factory=_now)
     ok: bool = True
     detail: str = ""
+
+
+class SchoolDatabase(SQLModel, table=True):
+    """The database holding one school's records. The string is encrypted."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    school_id: int = Field(foreign_key="school.id", index=True, unique=True)
+    name: str = Field(index=True, unique=True)
+    encrypted_url: str
+    identity: str = ""  # host:port/database, without credentials
+    created_at: str = Field(default_factory=_now)

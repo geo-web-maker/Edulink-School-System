@@ -99,6 +99,8 @@ def school_id_for_request(request: Request, db: Session, legacy_school_id: int |
     if domain:
         request.state.resolved_school_id = domain.school_id
         return int(domain.school_id)
+    if not config.DOMAIN_TENANCY_ENFORCED and legacy_school_id is not None:
+        request.state.school_id = int(legacy_school_id)
     if config.DOMAIN_TENANCY_ENFORCED:
         raise HTTPException(status_code=404, detail="Unknown or unverified API host")
     if legacy_school_id is None:

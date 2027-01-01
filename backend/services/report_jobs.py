@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from ..config import ENVIRONMENT
 from ..database import engine
+from .school_db import open_school_session
 from ..models import (ReportJob, ResultsRelease, School, Student, StudentMark,
     SubjectSubmission)
 from .delivery_storage import storage_ready, upload_private
@@ -123,7 +124,7 @@ def _build_pdf(db: Session, school_id: int, kind: str, params: dict) -> bytes:
 
 
 async def execute_report_job(job_id: int, school_id: int) -> None:
-    with Session(engine) as db:
+    with open_school_session(engine, school_id) as db:
         job = db.exec(select(ReportJob).where(ReportJob.id == job_id, ReportJob.school_id == school_id)).first()
         if not job or job.status in {"ready", "failed"}: return
         job.status = "generating"; db.add(job); db.commit()

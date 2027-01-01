@@ -32,8 +32,9 @@ from sqlmodel import Session, select, update
 from ..auth import decode_token_raw, make_pending_2fa_token, make_token, require_superadmin
 from ..config import SUPERADMIN_BOOTSTRAP_KEY
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationAction, ImpersonationGrant, School, SchoolDomain, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
+from ..models import GradeBand, GradingComponent, GradingScheme, GradingProfile, GradingPreset, ImpersonationAction, ImpersonationGrant, School, SchoolDomain, SchoolDatabase, SchoolProfile, SchoolSigningKey, SuperadminAccount, Student, Teacher
 from .platform import primary_database
+from ..services import school_db
 from ..services.cloudinary_upload import upload_logo
 from ..services.branding import normalize_hex_color
 from ..services.delivery_storage import download_private, upload_private
@@ -142,6 +143,9 @@ class EnrollSchool(BaseModel):
     district: str = Field(min_length=1, max_length=80)
     registration_number: str = ""
     ownership: str = Field(default="", pattern="^(|government|private)$")
+    # The school's own database. Required unless developing on SQLite.
+    database_name: str = Field(default="", max_length=60)
+    database_url: str = Field(default="", max_length=1000)
 
 
 def _seed_scheme(db: Session, school_id: int, name: str, level: str, outcome_type: str, components: list, bands: list):
@@ -165,6 +169,15 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     if not data.district.strip():
         raise HTTPException(status_code=400, detail="District is required")
 
+    database_url = ""
+    if data.database_url.strip():
+        if not data.database_name.strip():
+            raise HTTPException(status_code=400, detail="Name the school's database")
+        # Checked before the school is created, so a bad string leaves nothing behind.
+        database_url = school_db.check_connection(db, data.database_url)
+    elif db.get_bind().dialect.name == "postgresql":
+        raise HTTPException(status_code=400, detail="A database connection string is required")
+
     base_slug = _slugify(data.name) or "school"
     slug = base_slug
     n = 2
@@ -183,6 +196,18 @@ async def enroll_school(data: EnrollSchool, payload=Depends(require_superadmin),
     db.add(school)
     db.commit()
     db.refresh(school)
+
+    if database_url:
+        try:
+            school_db.attach(db, school, data.database_name, database_url)
+        except Exception as error:
+            db.rollback()
+            db.delete(school)
+            db.commit()
+            if isinstance(error, HTTPException):
+                raise
+            raise HTTPException(status_code=502, detail=f"Could not set up the school's database ({type(error).__name__})")
+    db.info["school_id"] = school.id
 
     db.add(SchoolProfile(school_id=school.id, district=data.district.strip(),
                          registration_number=data.registration_number.strip(), ownership=data.ownership,
@@ -249,9 +274,10 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
     districts = dict(db.exec(select(SchoolProfile.school_id, SchoolProfile.district)).all())
     out = []
     # One grouped query per figure instead of four queries for every school.
-    student_counts = dict(db.exec(select(Student.school_id, func.count()).group_by(Student.school_id)).all())
-    teacher_counts = dict(db.exec(select(Teacher.school_id, func.count()).group_by(Teacher.school_id)).all())
-    with_admin = set(db.exec(select(Teacher.school_id).where(Teacher.is_admin.is_(True))).all())
+    student_counts = dict(school_db.across_schools(db, select(Student.school_id, func.count()).group_by(Student.school_id)))
+    teacher_counts = dict(school_db.across_schools(db, select(Teacher.school_id, func.count()).group_by(Teacher.school_id)))
+    with_admin = set(school_db.across_schools(db, select(Teacher.school_id).where(Teacher.is_admin.is_(True))))
+    databases = {row.school_id: row for row in db.exec(select(SchoolDatabase)).all()}
     keys = {row.school_id: row for row in db.exec(select(SchoolSigningKey)).all()}
     for s in schools:
         student_count = student_counts.get(s.id, 0)
@@ -261,6 +287,8 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
         out.append({
             **s.model_dump(),
             "district": districts.get(s.id, ""),
+            "database_name": databases[s.id].name if s.id in databases else None,
+            "database_host": databases[s.id].identity if s.id in databases else None,
             "student_count": student_count,
             "teacher_count": teacher_count,
             "has_admin": has_admin,
@@ -268,6 +296,25 @@ def list_schools(payload=Depends(require_superadmin), db: Session = Depends(get_
             "mobile_signing_certificate_fingerprint": signing_key.certificate_fingerprint if signing_key else None,
         })
     return {"schools": out}
+
+
+class SchoolDatabaseIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    url: str = Field(min_length=10, max_length=1000)
+
+
+@router.put("/schools/{school_id}/database")
+def change_school_database(school_id: int, data: SchoolDatabaseIn, payload=Depends(require_superadmin),
+                           db: Session = Depends(get_session)):
+    """New password or address for a database that already holds this school."""
+    school = db.get(School, school_id)
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    if not db.exec(select(SchoolDatabase).where(SchoolDatabase.school_id == school_id)).first():
+        raise HTTPException(status_code=400, detail="This school is still in the central database")
+    url = school_db.check_connection(db, data.url, school_id=school_id)
+    row = school_db.attach(db, school, data.name, url)
+    return {"name": row.name, "host": row.identity}
 
 
 # -- Per-school Android signing-key vault ------------------------------------
@@ -432,7 +479,8 @@ def impersonate_school_admin(school_id: int, data: ImpersonationRequest | None =
     # Do not write the admin JWT into the superadmin origin's localStorage:
     # the apps may be deployed on different origins. Exchange a random,
     # short-lived, one-use code inside the destination admin app instead.
-    handoff_code = secrets.token_urlsafe(32)
+    # The prefix says which school database holds the grant.
+    handoff_code = f"{school_id}.{secrets.token_urlsafe(32)}"
     grant = ImpersonationGrant(
         code_hash=hashlib.sha256(handoff_code.encode("utf-8")).hexdigest(),
         admin_id=admin.id,
@@ -471,6 +519,10 @@ def exchange_impersonation_code(data: ImpersonationExchange, db: Session = Depen
     """
     code_hash = hashlib.sha256(data.code.encode("utf-8")).hexdigest()
     now = datetime.utcnow().isoformat()
+    prefix, dot, _ = data.code.partition(".")
+    if not dot or not prefix.isdigit():
+        raise HTTPException(status_code=401, detail="Invalid, expired, or already used handoff code")
+    db.info["school_id"] = int(prefix)
     result = db.exec(
         update(ImpersonationGrant)
         .where(

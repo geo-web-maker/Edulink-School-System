@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 from ..database import engine
 from ..services.monitoring import heartbeat
 from ..models import School, Teacher, SubscriptionNoticeLog
+from ..services.school_db import open_school_session
 from ..services.sms import send_sms
 from ..services.clock import school_today
 
@@ -86,10 +87,14 @@ async def run_once(today: date | None = None) -> dict[str, int]:
                 skipped += 1
                 continue
 
-            owner = db.exec(select(Teacher).where(
-                Teacher.school_id == school.id, Teacher.is_owner.is_(True),
-                Teacher.active.is_(True), Teacher.removed_at.is_(None),
-            )).first()
+            try:
+                with open_school_session(engine, school.id) as school_db:
+                    owner = school_db.exec(select(Teacher).where(
+                        Teacher.school_id == school.id, Teacher.is_owner.is_(True),
+                        Teacher.active.is_(True), Teacher.removed_at.is_(None),
+                    )).first()
+            except Exception:  # one unreachable school must not stop the others
+                owner = None
             if not owner or not owner.phone:
                 delivered = False
                 error = "Active school owner phone is not configured"

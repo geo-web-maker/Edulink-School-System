@@ -14,24 +14,20 @@ const DETAIL_FIELDS = [
 
 function DetailsCard({ school, onChanged }) {
   const data = useLoad(async () => {
-    const [{ details }, { databases }] = await Promise.all([api(`/api/superadmin/schools/${school.id}/details`), api("/api/superadmin/databases")])
-    return { details, databases }
+    return api(`/api/superadmin/schools/${school.id}/details`)
   }, [school.id])
   const [saved, setSaved] = useState(false)
   if (data.error) return <Card title="School details"><p className="auth-error" role="alert">{data.error}</p></Card>
   if (!data.data) return <Card title="School details"><p className="muted">Loading…</p></Card>
-  const { details, databases } = data.data
-  const choices = databases.filter((d) => d.purpose === "primary" && d.status !== "retired")
-  const current = details?.database_id ?? choices[0]?.id
+  const { details } = data.data
   return (
     <Card title="School details">
       {!details && <span className="muted">Not recorded yet.</span>}
       <Form submitLabel="Save details" onDone={() => { setSaved(true); onChanged() }}
-        onSubmit={(values) => api(`/api/superadmin/schools/${school.id}/details`, { method: "PUT", body: JSON.stringify({ ...values, database_id: values.database_id ? Number(values.database_id) : null }) })}
+        onSubmit={(values) => api(`/api/superadmin/schools/${school.id}/details`, { method: "PUT", body: JSON.stringify({ ...values, database_id: null }) })}
         fields={[
           ...DETAIL_FIELDS.map(([name, label, extra]) => ({ name, label, value: details?.[name] || "", ...extra })),
           { name: "ownership", label: "Ownership", type: "select", placeholder: "Not recorded", options: OWNERSHIP, value: details?.ownership || "" },
-          { name: "database_id", label: "Main database", type: "select", value: current ? String(current) : "", options: choices.map((d) => ({ value: String(d.id), label: d.name })), hint: "A record only. All schools are still served by the database the server is connected to." },
         ]} />
       {saved && <p className="notice" role="status">Details saved.</p>}
     </Card>
@@ -92,6 +88,26 @@ function DomainsCard({ school }) {
   )
 }
 
+function DatabaseCard({ school, onChanged }) {
+  const [saved, setSaved] = useState(false)
+  if (!school.database_name) {
+    return <Card title="Database"><span className="muted">Enrolled before schools had their own databases. It uses the central one.</span></Card>
+  }
+  return (
+    <Card title="Database">
+      <span>{school.database_name}</span>
+      <span className="mono">{school.database_host}</span>
+      <Form submitLabel="Test and save" onDone={() => { setSaved(true); onChanged() }}
+        onSubmit={(values) => api(`/api/superadmin/schools/${school.id}/database`, { method: "PUT", body: JSON.stringify(values) })}
+        fields={[
+          { name: "name", label: "Name", value: school.database_name, required: true },
+          { name: "url", label: "New connection string", type: "password", required: true, hint: "For a changed password or address. It must already hold this school's data." },
+        ]} />
+      {saved && <p className="notice" role="status">Connection saved.</p>}
+    </Card>
+  )
+}
+
 function VisitLog({ school }) {
   const log = useLoad(() => api(`/api/superadmin/schools/${school.id}/visit-actions`), [school.id])
   const actions = log.data?.actions || []
@@ -126,6 +142,8 @@ function EnrollPanel({ onClose, onEnrolled }) {
           { name: "level", label: "Level", type: "select", value: "secondary", required: true, options: [{ value: "primary", label: "Primary" }, { value: "secondary", label: "Secondary" }] },
           { name: "offers_o_level", label: "Offers O-level", type: "checkbox", value: true, show: secondary },
           { name: "offers_a_level", label: "Offers A-level", type: "checkbox", show: secondary },
+          { name: "database_name", label: "Database name", required: true },
+          { name: "database_url", label: "Database connection string", type: "password", required: true, hint: "An empty PostgreSQL database, used by this school only. In Neon, use the pooled string." },
           { name: "admin_name", label: "School admin name", required: true },
           { name: "admin_phone", label: "School admin phone", type: "tel", required: true },
           { name: "grading_preset_id", label: "Starting grading preset (optional)", type: "select", placeholder: "None", options: (presets.data || []).map((p) => ({ value: String(p.id), label: p.name })) },
@@ -203,6 +221,8 @@ function ManagePanel({ school, onClose, onChanged }) {
           </label>
         )}
       </Card>
+
+      <DatabaseCard school={school} onChanged={onChanged} />
 
       <VisitLog school={school} />
 

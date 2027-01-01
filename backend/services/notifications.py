@@ -14,6 +14,7 @@ from typing import Any
 from sqlmodel import Session, select
 
 from ..database import engine
+from .school_db import open_school_session
 from ..models import Notice, NoticeDelivery, Student, Teacher
 from ..config import ENVIRONMENT, EGOSMS_PASSWORD, EGOSMS_USERNAME
 from ..services.sms import send_sms
@@ -98,7 +99,7 @@ async def dispatch_notice(notice_id: int, school_id: int) -> dict[str, int]:
     if not (EGOSMS_USERNAME and EGOSMS_PASSWORD) and ENVIRONMENT != "development":
         return {"sent": 0, "failed": 0}
     cutoff = (datetime.utcnow() - timedelta(minutes=15)).replace(microsecond=0).isoformat() + "Z"
-    with Session(engine) as db:
+    with open_school_session(engine, school_id) as db:
         notice = db.exec(select(Notice).where(Notice.id == notice_id, Notice.school_id == school_id)).first()
         if not notice or notice.status in {"cancelled", "sent"}:
             return {"sent": 0, "failed": 0}
@@ -115,7 +116,7 @@ async def dispatch_notice(notice_id: int, school_id: int) -> dict[str, int]:
         ok = await send_sms(phone, f"{notice.subject}: {notice.body}")
         if not ok:
             ok = await send_sms(phone, f"{notice.subject}: {notice.body}")
-        with Session(engine) as db:
+        with open_school_session(engine, school_id) as db:
             row = db.exec(select(NoticeDelivery).where(NoticeDelivery.id == delivery_id,
                 NoticeDelivery.school_id == school_id)).first()
             if row:
@@ -125,7 +126,7 @@ async def dispatch_notice(notice_id: int, school_id: int) -> dict[str, int]:
                 row.claimed_at = None
                 db.add(row); db.commit()
         sent += int(ok); failed += int(not ok)
-    with Session(engine) as db:
+    with open_school_session(engine, school_id) as db:
         notice = db.exec(select(Notice).where(Notice.id == notice_id, Notice.school_id == school_id)).first()
         if notice:
             remaining = db.exec(select(NoticeDelivery).where(NoticeDelivery.school_id == school_id,

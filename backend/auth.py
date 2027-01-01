@@ -113,6 +113,8 @@ def decode_token(request: Request, creds: HTTPAuthorizationCredentials = Depends
     if not creds:
         raise HTTPException(status_code=401, detail="Not authenticated")
     payload = decode_token_raw(creds.credentials)
+    if payload.get("school_id") is not None:
+        request.state.school_id = int(payload["school_id"])  # picks the school's database
     if payload.get("impersonated_by"):
         # Read by the middleware, which logs every change attempted in a visit.
         request.state.impersonation = (payload.get("school_id"), payload["impersonated_by"])

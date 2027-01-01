@@ -20,5 +20,6 @@ def audit(db, school_id: int, actor: dict | str, action: str, target: str, detai
         client_ip=client_ip,
     )
     db.add(row)
+    db.info["school_id"] = school_id  # the log lives with the school
     db.flush()
     return row

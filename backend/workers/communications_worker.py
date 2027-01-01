@@ -6,11 +6,14 @@ import asyncio
 from sqlmodel import Session
 from ..database import engine
 from ..services.monitoring import heartbeat
+from ..services.school_db import school_sessions
 from ..services.notifications import due_notice_ids, dispatch_notice
 
 async def run_once() -> dict[str, int]:
+    jobs = []
     with Session(engine) as db:
-        jobs = due_notice_ids(db)
+        for school_id, school_db in school_sessions(db):
+            jobs.extend(due_notice_ids(school_db, school_id))
     sent = failed = processed = 0
     for notice_id, school_id in jobs:
         result = await dispatch_notice(notice_id, school_id)

@@ -16,6 +16,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, delete, select
 
 from .. import config
+from .school_db import across_schools
 from ..models import (DeviceSyncStatus, Heartbeat, MobileBuild, Notice, NoticeDelivery, ReportJob, RequestStat, School,
                       SchoolActivity, SchoolDomain, Student, SuperadminAccount, SystemEvent, Teacher)
 from .cache import cache
@@ -107,12 +108,12 @@ def _minutes_since(value: str | None) -> float:
 
 def queue_check(db: Session) -> dict:
     """How long the oldest queued SMS or report has been waiting."""
-    waits = [_minutes_since(created) for created in db.exec(
-        select(ReportJob.created_at).where(ReportJob.status == "queued")).all()]
-    queued = db.exec(select(Notice.send_at, Notice.created_at).join(
+    waits = [_minutes_since(created) for created in across_schools(
+        db, select(ReportJob.created_at).where(ReportJob.status == "queued"))]
+    queued = across_schools(db, select(Notice.send_at, Notice.created_at).join(
         NoticeDelivery, NoticeDelivery.notice_id == Notice.id).where(
         NoticeDelivery.channel == "sms", NoticeDelivery.status == "queued",
-        Notice.status != "cancelled").distinct()).all()
+        Notice.status != "cancelled").distinct())
     # A notice scheduled for later is not waiting yet (negative minutes).
     waits += [_minutes_since(send_at or created_at) for send_at, created_at in queued]
     longest = round(max([w for w in waits if w > 0], default=0))
@@ -137,9 +138,9 @@ def system_health(db: Session) -> list[dict]:
             checks.append(_check(f"worker:{name}", label, "ok" if beat.ok else "warning",
                                  beat.detail or f"Last ran {beat.last_run_at}"))
 
-    failed = db.exec(select(func.count()).select_from(NoticeDelivery).where(
+    failed = sum(across_schools(db, select(func.count()).select_from(NoticeDelivery).where(
         NoticeDelivery.channel == "sms", NoticeDelivery.status == "failed",
-        NoticeDelivery.claimed_at >= ago(hours=24))).one()
+        NoticeDelivery.claimed_at >= ago(hours=24))))
     if not (config.EGOSMS_USERNAME and config.EGOSMS_PASSWORD):
         checks.append(_check("sms", "SMS provider", "warning", "Credentials are not configured", failed_24h=failed))
     else:
@@ -188,17 +189,20 @@ def performance(db: Session, hours: int = 24) -> dict:
 
 def school_health(db: Session) -> list[dict]:
     def grouped(query) -> dict:
+        return dict(across_schools(db, query))
+
+    def central(query) -> dict:
         return dict(db.exec(query).all())
 
     failed_sms = grouped(select(NoticeDelivery.school_id, func.count()).where(
         NoticeDelivery.channel == "sms", NoticeDelivery.status == "failed",
         NoticeDelivery.claimed_at >= ago(days=7)).group_by(NoticeDelivery.school_id))
-    unsynced = grouped(select(DeviceSyncStatus.school_id, func.sum(DeviceSyncStatus.pending))
+    unsynced = central(select(DeviceSyncStatus.school_id, func.sum(DeviceSyncStatus.pending))
                        .group_by(DeviceSyncStatus.school_id))
     students = grouped(select(Student.school_id, func.count()).group_by(Student.school_id))
     classes = grouped(select(Student.school_id, func.count(func.distinct(Student.class_name)))
                       .group_by(Student.school_id))
-    unverified = grouped(select(SchoolDomain.school_id, func.count()).where(
+    unverified = central(select(SchoolDomain.school_id, func.count()).where(
         SchoolDomain.verified_at.is_(None)).group_by(SchoolDomain.school_id))
     admins = grouped(select(Teacher.school_id, func.count()).where(Teacher.is_admin.is_(True))
                      .group_by(Teacher.school_id))

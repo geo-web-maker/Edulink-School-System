@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 
 from ..database import get_session
-from ..models import GradeBand, GradingComponent, GradingScheme, School, Student, SuperadminAccount, Teacher, TeacherSubjectAssignment
+from ..models import GradeBand, GradingComponent, GradingScheme, School, SchoolDatabase, Student, SuperadminAccount, Teacher, TeacherSubjectAssignment
 from ..models.grading import default_o_level_bands
 from ..services.passwords import hash_password
 
@@ -18,6 +18,8 @@ DEV_SUPERADMIN_PASSWORD = "superadmin-pass-123"
 
 @router.post("/seed")
 def seed(db: Session = Depends(get_session)):
+    if db.exec(select(SchoolDatabase)).first():
+        raise HTTPException(status_code=400, detail="The seed only works before any school has its own database")
     school = School(name="Greenhill Secondary School", location="Kampala", plan="standard", level="secondary", offers_o_level=True)
     db.add(school)
     db.commit()

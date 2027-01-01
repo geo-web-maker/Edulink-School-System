@@ -67,9 +67,9 @@ __all__ += [
 ]
 
 from .platform import (
-    DatabaseRegistry, SchoolProfile, SchoolActivity, DeviceSyncStatus, SystemEvent, RequestStat, Heartbeat,
+    DatabaseRegistry, SchoolProfile, SchoolActivity, DeviceSyncStatus, SystemEvent, RequestStat, Heartbeat, SchoolDatabase,
 )
 
 __all__ += [
-    "DatabaseRegistry", "SchoolProfile", "SchoolActivity", "DeviceSyncStatus", "SystemEvent", "RequestStat", "Heartbeat",
+    "DatabaseRegistry", "SchoolProfile", "SchoolActivity", "DeviceSyncStatus", "SystemEvent", "RequestStat", "Heartbeat", "SchoolDatabase",
 ]

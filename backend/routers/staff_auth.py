@@ -99,6 +99,7 @@ def _validate_teacher(teacher: Teacher | None, target_role: str):
 def _verify_step2(data: StaffLoginStep2, role: str | None, db: Session):
     claims = decode_token_raw(data.pending_token)
     target_role = _validate_pending_claims(claims, role)
+    db.info["school_id"] = claims.get("school_id")
     if not verify_and_consume_otp(db, claims["phone"], data.otp, purpose="2fa"):
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
@@ -126,6 +127,7 @@ def _set_new_password(data: SetNewPassword, role: str | None, db: Session):
     target_role = token_role.split(":", 1)[1] if token_role.startswith("must_change_password:") else None
     if target_role not in ((role,) if role else ("teacher", "admin")) or claims.get("aud") != target_role:
         raise HTTPException(status_code=401, detail="Password change was not requested")
+    db.info["school_id"] = claims.get("school_id")
     if len(data.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     teacher = db.get(Teacher, int(claims["sub"]))

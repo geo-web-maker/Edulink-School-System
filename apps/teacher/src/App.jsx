@@ -3,7 +3,8 @@ import { StaffAuthProvider } from "@edulink/auth/staff"
 import { BrandingProvider, ProtectedRoute, SidebarShell, ThemeProvider } from "@edulink/ui"
 import StaffLoginPage from "@edulink/ui/login/staff"
 import { apiClient } from "./lib/api.js"
-import { ClientUpdateNotice } from "@edulink/ui/ClientUpdateNotice"
+import Updates from "@edulink/ui/updates"
+import AppCenter from "@edulink/ui/app-center"
 import { appConfig } from "./lib/config.js"
 import SyncStatus from "./components/SyncStatus.jsx"
 import TeacherMarks from "./routes/teacher/Marks.jsx"
@@ -26,6 +27,7 @@ const NAV = [
   { to: "/messages", label: "Messages" },
   { to: "/analytics", label: "Analytics" },
   { to: "/uneb", label: "UNEB" },
+  { to: "/app-center", label: "App Center" }
 ]
 
 function AppRoutes() {
@@ -41,6 +43,7 @@ function AppRoutes() {
       <Route path="/messages" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherMessages /></SidebarShell></ProtectedRoute>} />
       <Route path="/analytics" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherAnalytics /></SidebarShell></ProtectedRoute>} />
       <Route path="/uneb" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><TeacherUNEB /></SidebarShell></ProtectedRoute>} />
+      <Route path="/app-center" element={<ProtectedRoute role="teacher"><SidebarShell compactStatus items={NAV} title="EduLink Teacher" syncStatus={<SyncStatus />}><AppCenter /></SidebarShell></ProtectedRoute>} />
       <Route path="/" element={<Navigate to="/marks" replace />} />
       <Route path="*" element={<Navigate to="/marks" replace />} />
     </Routes>
@@ -49,6 +52,8 @@ function AppRoutes() {
 
 export default function App() {
   return (
+    <>
+    <Updates app="teacher" apiBaseUrl={appConfig.apiBaseUrl} client={apiClient} />
     <StaffAuthProvider apiClient={apiClient} role="teacher">
       <ThemeProvider role="teacher">
         <BrandingProvider apiBaseUrl={appConfig.apiBaseUrl} schoolSlug={appConfig.schoolSlug}>
@@ -56,5 +61,6 @@ export default function App() {
         </BrandingProvider>
       </ThemeProvider>
     </StaffAuthProvider>
+    </>
   )
 }

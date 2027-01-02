@@ -24,11 +24,11 @@ def test_native_config_binds_school_identity_only_inside_native_config():
     assert value["primaryColor"] == "#123456"
 
 
-def test_native_config_rejects_http_api_and_non_parent_shell():
+def test_native_config_rejects_http_api_and_unknown_app_shell():
     context = {"school_id": 1, "school_slug": "school", "app": "parent", "api_base_url": "http://api.example"}
     with pytest.raises(ValueError):
         module.create_config(context)
-    context["app"] = "teacher"
+    context["app"] = "superadmin"
     context["api_base_url"] = "https://api.example"
     with pytest.raises(ValueError):
         module.create_config(context)

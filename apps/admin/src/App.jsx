@@ -5,7 +5,8 @@ import { StaffAuthProvider } from "@edulink/auth/staff"
 import { BrandingProvider, ProtectedRoute, SidebarShell, ThemeProvider } from "@edulink/ui"
 import StaffLoginPage from "@edulink/ui/login/staff"
 import { api, apiClient } from "./lib/api.js"
-import { ClientUpdateNotice } from "@edulink/ui/ClientUpdateNotice"
+import Updates from "@edulink/ui/updates"
+import AppCenter from "@edulink/ui/app-center"
 import { appConfig } from "./lib/config.js"
 import SyncStatus from "./components/SyncStatus.jsx"
 import VisitBanner from "./components/VisitBanner.jsx"
@@ -46,6 +47,7 @@ const NAV = [
   { to: "/staff-access", label: "Staff access", page: "staff" },
   { to: "/subscription", label: "Subscription", ownerOnly: true },
   { to: "/grading-profile", label: "Grading profile", page: "settings" },
+  { to: "/app-center", label: "App Center" },
 ]
 
 function AdminShell({ children }) {
@@ -94,6 +96,7 @@ function AppRoutes() {
       <Route path="/staff-access" element={<AdminShell><StaffAccess /></AdminShell>} />
       <Route path="/subscription" element={<AdminShell><Subscription /></AdminShell>} />
       <Route path="/grading-profile" element={<AdminShell><GradingProfile /></AdminShell>} />
+      <Route path="/app-center" element={<AdminShell><AppCenter /></AdminShell>} />
       <Route path="/student-tools" element={<Navigate to="/students" replace />} />
       <Route path="/teacher-tools" element={<Navigate to="/teachers" replace />} />
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -105,7 +108,7 @@ function AppRoutes() {
 export default function App() {
   return (
     <>
-    <ClientUpdateNotice />
+    <Updates app="admin" apiBaseUrl={appConfig.apiBaseUrl} client={apiClient} />
     <StaffAuthProvider apiClient={apiClient} role="admin">
       <ThemeProvider role="admin">
         <BrandingProvider apiBaseUrl={appConfig.apiBaseUrl} schoolSlug={appConfig.schoolSlug}>

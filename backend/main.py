@@ -131,11 +131,14 @@ async def tenant_and_cors_gate(request: Request, call_next):
                         from .models import MobileBuild
                         from .services.delivery_storage import presigned_download
                         from sqlmodel import select
+                        # Offer the app that is asking, judged by the routes it calls.
+                        asking = next((name for name in ("teacher", "admin")
+                                       if request.url.path.startswith(f"/api/{name}/")), "parent")
                         with Session(db_engine) as build_db:
                             builds = build_db.exec(
                                 select(MobileBuild).where(
                                     MobileBuild.school_id == int(school_id),
-                                    MobileBuild.app == "parent",
+                                    MobileBuild.app == asking,
                                     MobileBuild.status == "succeeded",
                                     MobileBuild.version_code >= config.MINIMUM_CLIENT_BUILD,
                                 ).order_by(MobileBuild.version_code.desc())
@@ -144,7 +147,7 @@ async def tenant_and_cors_gate(request: Request, call_next):
                                 latest = builds[0]
                                 if latest.apk_object_key and latest.sha256:
                                     upgrade.update({
-                                        "download_url": presigned_download(latest.apk_object_key, 300, f"edulink-parent-{latest.version}.apk"),
+                                        "download_url": presigned_download(latest.apk_object_key, 300, f"edulink-{asking}-{latest.version}.apk"),
                                         "sha256": latest.sha256,
                                         "version": latest.version,
                                         "version_code": latest.version_code,

@@ -59,8 +59,9 @@ test("native secure update path requires HTTPS and a SHA-256 digest", () => {
 
 test("Capacitor runtime does not register a service worker", () => {
   const native = fs.readFileSync(new URL("../../packages/config/src/native.js", import.meta.url), "utf8")
-  assert.match(native, /Capacitor\.isNativePlatform\(\) \|\| typeof navigator/)
-  assert.match(native, /registerSW\(\{ immediate: true \}\)/)
+  assert.match(native, /Capacitor\.isNativePlatform\(\)/)
+  const updates = fs.readFileSync(new URL("../../packages/config/src/updates.js", import.meta.url), "utf8")
+  assert.match(updates, /if \(native\) \{[\s\S]*\} else \{[\s\S]*startWeb\(\)/)
 })
 
 
@@ -73,10 +74,10 @@ test("native APK web build disables PWA service-worker generation", () => {
 })
 
 
-test("Android release workflow generates the approved Parent icon and splash assets", () => {
+test("Android release workflow generates the approved icon and splash assets", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/android-build.yml", import.meta.url), "utf8")
   const addProject = workflow.indexOf("run: npx cap add android")
-  const generateAssets = workflow.indexOf("run: npm run assets:parent:android")
+  const generateAssets = workflow.indexOf("run: npm run assets:android --workspace=")
   const syncCapacitor = workflow.indexOf("run: npx cap sync android")
   assert.ok(addProject >= 0 && generateAssets > addProject && syncCapacitor > generateAssets)
 })

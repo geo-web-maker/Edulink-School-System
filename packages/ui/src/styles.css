@@ -318,3 +318,18 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 1rem; align-items: start; }
 @media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .split .card .data-list__wrap { font-size: .85rem; }
+
+/* Update notice: sits above the bottom tabs on a phone. */
+.update-notice {
+  position: fixed; z-index: 9000; right: 1rem; bottom: 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;
+  width: min(440px, calc(100vw - 2rem)); padding: 0.85rem 1rem;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+.update-notice__actions { display: flex; gap: 0.5rem; margin-left: auto; }
+@media (max-width: 800px) {
+  .update-notice { bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
+}
+@media print { .update-notice { display: none; } }

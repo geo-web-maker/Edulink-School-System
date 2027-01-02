@@ -32,12 +32,15 @@ export function createEduLinkViteConfig(role) {
           { src: "/icons/edulink.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
         ],
       },
+      // Lets a new version take over open tabs once it is told to.
+      workbox: { clientsClaim: true, cleanupOutdatedCaches: true },
       // Authenticated API responses are never cached by a service worker.
     }))
   }
   return defineConfig({
     define: {
       __BUNDLE_VERSION__: JSON.stringify(process.env.VITE_BUNDLE_VERSION || "0.0.0"),
+      __BUILD_LABEL__: JSON.stringify(process.env.VITE_BUNDLE_VERSION || process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) || new Date().toISOString().slice(0, 10)),
     },
     plugins,
     server: {

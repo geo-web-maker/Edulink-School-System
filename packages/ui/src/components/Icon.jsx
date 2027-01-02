@@ -23,6 +23,7 @@ const PATHS = {
   "Mobile apps": PHONE, Domains: GLOBE, Fees: CARD, Attendance: CHECK, Timetable: CALENDAR,
   Discipline: FLAG, Messages: CHAT, Analytics: CHART, UNEB: DOC, "Staff access": KEY,
   Subscription: CARD, "Grading profile": SLIDERS, Marks: PEN, Notes: DOC, Profile: PERSON, Home: HOME,
+  "App Center": "M12 4v10M8 10l4 4 4-4M5 19h14",
   More: "M5 12h.01M12 12h.01M19 12h.01",
 }
 

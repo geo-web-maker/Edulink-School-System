@@ -18,8 +18,8 @@ def create_config(context: dict) -> dict:
         school_slug = f"s{school_slug}"
     app = str(context.get("app") or "parent")
     app_id = str(context.get("app_id") or f"ug.edulink.{school_slug}.{app}")
-    if app != "parent":
-        raise ValueError("Only the parent native shell is enabled in this phase")
+    if app not in {"parent", "teacher", "admin"}:
+        raise ValueError("Only parent, teacher and admin have Android apps")
     if not valid_app_id(app_id):
         raise ValueError("Invalid Android application id supplied by the build service")
     api_base = str(context.get("api_base_url") or "")
@@ -33,7 +33,7 @@ def create_config(context: dict) -> dict:
         "schoolName": str(context.get("school_name") or "EduLink School"),
         "app": app,
         "appId": app_id,
-        "appName": str(context.get("app_name") or "EduLink Parent"),
+        "appName": str(context.get("app_name") or f"EduLink {app.title()}"),
         "apiBaseUrl": api_base.rstrip("/"),
         "primaryColor": str(branding.get("primary_color") or "#1d4ed8"),
         "secondaryColor": str(branding.get("secondary_color") or "#0f766e"),

@@ -11,7 +11,7 @@ on:
         description: Native application to build
         required: true
         type: choice
-        options: [parent]
+        options: [parent, teacher, admin]
         default: parent
       version:
         description: APK version from the backend
@@ -43,6 +43,7 @@ jobs:
       S3_SECRET: ${{ secrets.S3_SECRET }}
       S3_BUCKET_PRIVATE: ${{ secrets.S3_BUCKET_PRIVATE }}
       BUILD_ID: ${{ inputs.build_id }}
+      APP: ${{ inputs.app }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "${{ inputs.app }}" == "parent" ]]
+          [[ "${{ inputs.app }}" =~ ^(parent|teacher|admin)$ ]]
           [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "${BUILD_ID}" =~ ^[0-9]+$ ]]
           for name in EDULINK_CONTROL_API_URL MOBILE_BUILD_TOKEN KEY_ENCRYPTION_MASTER_KEY S3_ENDPOINT S3_KEY S3_SECRET S3_BUCKET_PRIVATE; do
@@ -101,8 +102,8 @@ jobs:
           import json, os, re
           from pathlib import Path
           context = json.loads(Path(os.environ["RUNNER_TEMP"] + "/build-context.json").read_text())
-          if context.get("app") != "parent":
-              raise SystemExit("Only the Parent native shell is enabled in this phase")
+          if context.get("app") != os.environ["APP"]:
+              raise SystemExit("Dispatched app does not match the authoritative build context")
           if context.get("version") != os.environ["EXPECTED_VERSION"]:
               raise SystemExit("Dispatched version does not match the authoritative build context")
           if context.get("school_slug") != os.environ["EXPECTED_SCHOOL_SLUG"]:
@@ -111,12 +112,12 @@ jobs:
               raise SystemExit("Invalid school app id in build context")
           if not str(context.get("api_base_url", "")).startswith("https://"):
               raise SystemExit("School API origin must use HTTPS")
-          app_name = re.sub(r"[\r\n]+", " ", str(context.get("app_name") or "EduLink Parent"))[:70].strip()
+          app_name = re.sub(r"[\r\n]+", " ", str(context.get("app_name") or f"EduLink {os.environ['APP'].title()}"))[:70].strip()
           env_lines = {
               "APP_VERSION": context["version"],
               "ANDROID_VERSION_CODE": str(int(context["version_code"])),
               "CAP_APP_ID": context["app_id"],
-              "APP_NAME": app_name or "EduLink Parent",
+              "APP_NAME": app_name or "EduLink",
               "VITE_BUNDLE_VERSION": context["version"],
           }
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
@@ -148,57 +149,57 @@ jobs:
               env.write(f"EDULINK_SIGNING_PROPERTIES_FILE={value['properties_path']}\n")
           PY
 
-      - name: Build the Parent web assets without a service worker
+      - name: Build the web assets without a service worker
         env:
           VITE_NATIVE_APP: "true"
-        run: npm run build --workspace=@edulink/parent
+        run: npm run build --workspace="@edulink/${APP}"
 
       - name: Generate the Capacitor Android project
-        working-directory: apps/parent
+        working-directory: apps/${{ inputs.app }}
         run: npx cap add android
 
-      - name: Generate Parent Android icons and splash resources
-        run: npm run assets:parent:android
+      - name: Generate Android icons and splash resources
+        run: npm run assets:android --workspace="@edulink/${APP}"
 
       - name: Sync Capacitor
-        working-directory: apps/parent
+        working-directory: apps/${{ inputs.app }}
         run: npx cap sync android
 
       - name: Embed immutable school configuration and apply Android overrides
         run: |
           python scripts/create_native_config.py \
             --context "${RUNNER_TEMP}/build-context.json" \
-            --output apps/parent/android/app/src/main/assets/native-config.json
+            --output apps/${{ inputs.app }}/android/app/src/main/assets/native-config.json
           node scripts/apply_android_overrides.mjs
 
       - name: Build debug APK for native-shell smoke testing
-        working-directory: apps/parent/android
+        working-directory: apps/${{ inputs.app }}/android
         run: ./gradlew --no-daemon assembleDebug
 
       - name: Preserve debug APK as a CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: edulink-parent-debug-${{ inputs.school_slug }}-${{ inputs.version }}
-          path: apps/parent/android/app/build/outputs/apk/debug/app-debug.apk
+          name: edulink-${{ inputs.app }}-debug-${{ inputs.school_slug }}-${{ inputs.version }}
+          path: apps/${{ inputs.app }}/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
       - name: Build signed release APK
-        working-directory: apps/parent/android
+        working-directory: apps/${{ inputs.app }}/android
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: Verify APK signature and calculate checksum
         run: |
           mkdir -p "${RUNNER_TEMP}/release"
-          cp apps/parent/android/app/build/outputs/apk/release/app-release.apk "${RUNNER_TEMP}/release/edulink-parent.apk"
+          cp apps/${{ inputs.app }}/android/app/build/outputs/apk/release/app-release.apk "${RUNNER_TEMP}/release/edulink-${{ inputs.app }}.apk"
           python scripts/inspect_apk.py \
-            --apk "${RUNNER_TEMP}/release/edulink-parent.apk" \
+            --apk "${RUNNER_TEMP}/release/edulink-${{ inputs.app }}.apk" \
             --apksigner "${ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" \
             > "${RUNNER_TEMP}/apk-inspection.json"
 
       - name: Upload APK to private school-scoped storage
         run: |
           python scripts/upload_mobile_apk.py \
-            --apk "${RUNNER_TEMP}/release/edulink-parent.apk" \
+            --apk "${RUNNER_TEMP}/release/edulink-${{ inputs.app }}.apk" \
             --context "${RUNNER_TEMP}/build-context.json" \
             > "${RUNNER_TEMP}/apk-upload.json"
 

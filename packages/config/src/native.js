@@ -16,13 +16,3 @@ export async function loadNativeRuntimeConfig() {
   }
   return nativeConfigPromise
 }
-
-export async function registerEduLinkServiceWorker() {
-  if (Capacitor.isNativePlatform() || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
-  try {
-    const { registerSW } = await import("virtual:pwa-register")
-    registerSW({ immediate: true })
-  } catch {
-    // A web app remains usable without offline shell registration.
-  }
-}

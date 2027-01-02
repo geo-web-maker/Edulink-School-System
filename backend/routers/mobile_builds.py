@@ -23,9 +23,7 @@ admin_router = APIRouter(prefix="/api/admin/mobile-builds", tags=["mobile-builds
 superadmin_router = APIRouter(prefix="/api/superadmin/mobile-builds", tags=["mobile-builds"])
 ci_router = APIRouter(prefix="/api/mobile-builds", tags=["mobile-builds-ci"])
 class BuildRequest(BaseModel):
-    # The first native shell is the parent app. Additional native role shells
-    # are intentionally not advertised until their own device acceptance gate.
-    app: Literal["parent"] = "parent"
+    app: Literal["parent", "teacher", "admin"] = "parent"
 
 
 class BuildCompletion(BaseModel):

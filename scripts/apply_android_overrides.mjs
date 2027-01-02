@@ -86,12 +86,14 @@ export function applyAndroidOverrides({ androidDir, overridesDir, versionCode, v
 
 function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-  const appDir = path.join(root, "apps", "parent")
-  const appId = validateAndroidAppId(process.env.CAP_APP_ID || "ug.edulink.preview.parent")
+  const app = process.env.APP || "parent"
+  if (!["parent", "teacher", "admin"].includes(app)) throw new Error(`No Android app for ${app}`)
+  const appDir = path.join(root, "apps", app)
+  const appId = validateAndroidAppId(process.env.CAP_APP_ID || `ug.edulink.preview.${app}`)
   const packageJson = JSON.parse(fs.readFileSync(path.join(appDir, "package.json"), "utf8"))
   const result = applyAndroidOverrides({
     androidDir: path.join(appDir, "android"),
-    overridesDir: path.join(appDir, "android-overrides"),
+    overridesDir: path.join(root, "apps", "parent", "android-overrides"), // shared by all three
     versionCode: Number(process.env.ANDROID_VERSION_CODE || process.env.GITHUB_RUN_NUMBER || 1),
     versionName: process.env.APP_VERSION || packageJson.version,
     appId,

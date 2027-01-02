@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./updates": "./src/updates.js",
     ".": "./src/index.js",
     "./vite": "./src/vite.js",
     "./native": "./src/native.js"

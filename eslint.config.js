@@ -14,12 +14,12 @@ const browserGlobals = {
 export default [
   { ignores: ["**/dist/**", "**/node_modules/**", "test-results/**"] },
   {
-    files: ["apps/**/*.{js,jsx}", "packages/**/*.{js,jsx}", "playwright.config.js", "tests/e2e/**/*.js"],
+    files: ["apps/**/*.{js,jsx}", "packages/**/*.{js,jsx}", "playwright.config.js", "tests/e2e/**/*.js", "tests/full/**/*.js", "playwright.full.config.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
       parserOptions: { ecmaFeatures: { jsx: true } },
-      globals: { ...browserGlobals, process: "readonly" },
+      globals: { ...browserGlobals, process: "readonly", Buffer: "readonly" },
     },
     rules: {
       "constructor-super": "error",

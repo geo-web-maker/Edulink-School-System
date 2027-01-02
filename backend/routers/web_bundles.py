@@ -128,6 +128,36 @@ def publish_bundle(
     return {"id": row.id, "app": row.app, "version": row.version, "active": row.active}
 
 
+@router.get("/{app}/apk")
+def latest_apk(
+    app: Literal["parent", "teacher", "admin"],
+    request: Request,
+    school_id: int = Query(ge=1),
+    native_code: int = Query(ge=1),
+    db: Session = Depends(get_session),
+):
+    """A newer signed APK of this school's app, if one has been built."""
+    client_ip = request.client.host if request.client else "unknown"
+    _rate_limit(f"apk:{app}:{client_ip}")
+    school_id = getattr(request.state, "resolved_school_id", None) or school_id
+    row = db.exec(
+        select(MobileBuild).where(
+            MobileBuild.school_id == school_id,
+            MobileBuild.app == app,
+            MobileBuild.status == "succeeded",
+            MobileBuild.version_code > native_code,
+        ).order_by(MobileBuild.version_code.desc())
+    ).first()
+    if not row or not row.apk_object_key or not row.sha256:
+        return {"update": False}
+    try:
+        url = presigned_download(row.apk_object_key, 900, f"edulink-{app}-{row.version}.apk")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Web update storage is unavailable") from exc
+    return {"update": True, "version": row.version, "version_code": row.version_code,
+            "url": url, "sha256": row.sha256, "size_bytes": row.size_bytes}
+
+
 @router.get("/{app}/latest")
 def latest_bundle(
     app: Literal["parent", "teacher", "admin", "superadmin"],

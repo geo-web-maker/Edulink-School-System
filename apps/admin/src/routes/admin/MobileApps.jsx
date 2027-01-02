@@ -3,6 +3,8 @@ import QRCode from "qrcode"
 import { EmptyState, Loading, Page, formatBytes } from "@edulink/ui"
 import { api } from "../../lib/api"
 
+const APPS = { parent: "Parent", teacher: "Teacher", admin: "Admin" }
+
 export default function MobileApps() {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -28,15 +30,15 @@ export default function MobileApps() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const requestBuild = async () => {
+  const requestBuild = async (app) => {
     setBusy(true)
     setMessage("")
     try {
       const data = await api("/api/admin/mobile-builds", {
         method: "POST",
-        body: JSON.stringify({ app: "parent" }),
+        body: JSON.stringify({ app }),
       })
-      setMessage(`Parent app build #${data.build.id} queued.`)
+      setMessage(`${APPS[app]} app build #${data.build.id} queued.`)
       await refresh()
     } catch (error) {
       setMessage(error.message || "Could not request the app build.")
@@ -46,9 +48,11 @@ export default function MobileApps() {
   }
 
   return (
-    <Page title="Mobile apps" subtitle="Build and download the Android Parent app for this school. The signing certificate is unique to your school."
-      action={{ label: busy ? "Requesting…" : "Build parent Android app", disabled: busy, onClick: requestBuild }}>
-      <div><button type="button" className="btn btn--small btn--ghost" onClick={() => void refresh()}>Refresh status</button></div>
+    <Page title="Mobile apps" subtitle="Build and download this school's Android apps. The signing certificate is unique to your school.">
+      <div className="row">
+        {Object.entries(APPS).map(([app, label]) => <button key={app} type="button" className="btn btn--small" disabled={busy} onClick={() => void requestBuild(app)}>Build {label.toLowerCase()} app</button>)}
+        <button type="button" className="btn btn--small btn--ghost" onClick={() => void refresh()}>Refresh status</button>
+      </div>
       {message && <p className="muted" role="status">{message}</p>}
       <h2>Build history</h2>
       {items === null ? <Loading /> : items.length === 0 ? <EmptyState title="No mobile builds requested yet" /> : (
@@ -56,7 +60,7 @@ export default function MobileApps() {
           {items.map((build) => (
             <article className="card" key={build.id}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-                <strong>Parent · {build.version}</strong>
+                <strong>{APPS[build.app] || build.app} · {build.version}</strong>
                 <span className="muted" aria-label={`Build status ${build.status}`}>{build.status}</span>
               </div>
               <p className="muted">Build #{build.id} · Version code {build.version_code}</p>
